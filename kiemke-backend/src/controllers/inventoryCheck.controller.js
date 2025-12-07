@@ -4,6 +4,18 @@ const InventoryCheck = require("../models/inventoryCheck.model");
 exports.updateCheck = async (req, res) => {
   try {
     const { sheetId, assetId, checked, checkedBy } = req.body;
+    // const { sheetId, assetId, checked, checkedBy } = req.body;
+
+    // kiểm tra phiếu
+    const sheet = await InventorySheet.findById(sheetId);
+    if (!sheet || sheet.isDeleted) {
+      return res.status(404).json({ message: "Không tìm thấy phiếu kiểm kê" });
+    }
+    if (sheet.status === "locked") {
+      return res
+        .status(400)
+        .json({ message: "Phiếu đã bị khóa, không thể chỉnh sửa kiểm kê" });
+    }
 
     if (typeof checked !== "boolean") {
       return res.status(400).json({ message: "checked phải là boolean" });

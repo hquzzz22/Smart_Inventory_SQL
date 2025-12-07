@@ -1,7 +1,6 @@
 const Asset = require("../models/asset.model");
 
 // Lấy danh sách các nhà máy distinct
-
 exports.getFactories = async (req, res) => {
   try {
     const factories = await Asset.distinct("factoryShortName", {
@@ -15,11 +14,23 @@ exports.getFactories = async (req, res) => {
   }
 };
 
+// Lấy danh sách tài sản với filter
 exports.getAssets = async (req, res) => {
   try {
-    const { area, departmentCode, search } = req.query;
+    const {
+      area,
+      departmentCode,
+      search,
+      factory,
+      page = 1,
+      limit = 50,
+    } = req.query;
 
     const query = {};
+
+    if (factory) {
+      query.factoryShortName = factory;
+    }
 
     if (area) {
       query.area = area;
@@ -31,51 +42,99 @@ exports.getAssets = async (req, res) => {
 
     if (search) {
       const regex = new RegExp(search, "i");
-      query.$or = [{ assetCode: regex }, { assetName: regex }];
+      query.$or = [
+        { assetCode: regex },
+        { assetName: regex },
+        { epc: regex },
+        { partNumber: regex },
+      ];
     }
 
-    const assets = await Asset.find(query).limit(5000);
-    res.json(assets);
+    const skip = (parseInt(page) - 1) * parseInt(limit);
+
+    const [assets, total] = await Promise.all([
+      Asset.find(query)
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(parseInt(limit))
+        .lean(),
+      Asset.countDocuments(query),
+    ]);
+
+    res.json({
+      assets,
+      pagination: {
+        total,
+        page: parseInt(page),
+        limit: parseInt(limit),
+        totalPages: Math.ceil(total / parseInt(limit)),
+      },
+    });
   } catch (err) {
     console.error("getAssets error:", err);
     res.status(500).json({ message: "Server error" });
   }
 };
 
-// Tạo 1 asset (dùng test/import nhỏ)
-exports.createAsset = async (req, res) => {
+// ✅ MỚI: Xuất Excel tất cả tài sản theo filter
+exports.exportAssets = async (req, res) => {
   try {
-    const asset = new Asset(req.body);
-    await asset.save();
-    res.status(201).json(asset);
-  } catch (err) {
-    console.error("createAsset error:", err);
-    res.status(400).json({ message: "Bad request", error: err.message });
-  }
-};
-
-exports.getAssets = async (req, res) => {
-  try {
-    const { area, departmentCode, search } = req.query;
+    const { area, departmentCode, search, factory } = req.query;
 
     const query = {};
 
-    if (area) query.area = area;
-    if (departmentCode) query.departmentCode = departmentCode;
+    if (factory) {
+      query.factoryShortName = factory;
+    }
+
+    if (area) {
+      query.area = area;
+    }
+
+    if (departmentCode) {
+      query.departmentCode = departmentCode;
+    }
 
     if (search) {
       const regex = new RegExp(search, "i");
-      query.$or = [{ assetCode: regex }, { assetName: regex }];
+      query.$or = [
+        { assetCode: regex },
+        { assetName: regex },
+        { epc: regex },
+        { partNumber: regex },
+      ];
     }
 
-    const assets = await Asset.find(query).limit(5000);
-    res.json(assets);
+    // Lấy TẤT CẢ dữ liệu theo filter (không phân trang)
+    const assets = await Asset.find(query).sort({ createdAt: -1 }).lean();
+
+    res.json({
+      assets,
+      total: assets.length,
+    });
   } catch (err) {
-    console.error("getAssets error:", err);
+    console.error("exportAssets error:", err);
     res.status(500).json({ message: "Server error" });
   }
 };
 
+// Lấy 1 tài sản theo ID
+exports.getAssetById = async (req, res) => {
+  try {
+    const asset = await Asset.findById(req.params.id);
+
+    if (!asset) {
+      return res.status(404).json({ message: "Không tìm thấy tài sản" });
+    }
+
+    res.json(asset);
+  } catch (err) {
+    console.error("getAssetById error:", err);
+    res.status(500).json({ message: "Server error" });
+  }
+};
+
+// Tạo 1 asset mới
 exports.createAsset = async (req, res) => {
   try {
     const asset = new Asset(req.body);
@@ -84,6 +143,41 @@ exports.createAsset = async (req, res) => {
   } catch (err) {
     console.error("createAsset error:", err);
     res.status(400).json({ message: "Bad request", error: err.message });
+  }
+};
+
+// Cập nhật tài sản
+exports.updateAsset = async (req, res) => {
+  try {
+    const asset = await Asset.findByIdAndUpdate(req.params.id, req.body, {
+      new: true,
+      runValidators: true,
+    });
+
+    if (!asset) {
+      return res.status(404).json({ message: "Không tìm thấy tài sản" });
+    }
+
+    res.json(asset);
+  } catch (err) {
+    console.error("updateAsset error:", err);
+    res.status(400).json({ message: "Bad request", error: err.message });
+  }
+};
+
+// Xóa tài sản
+exports.deleteAsset = async (req, res) => {
+  try {
+    const asset = await Asset.findByIdAndDelete(req.params.id);
+
+    if (!asset) {
+      return res.status(404).json({ message: "Không tìm thấy tài sản" });
+    }
+
+    res.json({ message: "Đã xóa tài sản thành công" });
+  } catch (err) {
+    console.error("deleteAsset error:", err);
+    res.status(500).json({ message: "Server error" });
   }
 };
 
@@ -127,12 +221,9 @@ exports.getMetaByFactory = async (req, res) => {
       },
     ]);
 
-    // Nếu muốn giữ compatibility thì vẫn trả thêm 2 mảng cũ, nhưng frontend mới sẽ xài "departments"
     res.json({
       areas,
-      departments: deptPairs, // 👈 cái này frontend sẽ dùng
-      // departmentCodes: deptPairs.map(d => d.code),
-      // departmentNames: deptPairs.map(d => d.name),
+      departments: deptPairs,
     });
   } catch (err) {
     console.error("getMetaByFactory error:", err);
@@ -140,7 +231,7 @@ exports.getMetaByFactory = async (req, res) => {
   }
 };
 
-// 🆕 Lấy danh sách khu vực & bộ phận distinct
+// Lấy danh sách khu vực & bộ phận distinct
 exports.getMeta = async (req, res) => {
   try {
     const areas = await Asset.distinct("area");

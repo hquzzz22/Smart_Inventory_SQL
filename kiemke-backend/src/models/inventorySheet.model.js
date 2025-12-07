@@ -7,6 +7,11 @@ const inventorySheetSchema = new mongoose.Schema(
 
     // Tên phiếu
     name: { type: String, required: true },
+    factoryShortName: {
+      type: String,
+      required: true,
+      index: true, // ⭐ rất quan trọng cho search
+    },
 
     // Nhiều khu vực
     areas: [{ type: String }], // ví dụ: ["YSL101-中仓区", "YSM105-报废仓"]
@@ -15,11 +20,6 @@ const inventorySheetSchema = new mongoose.Schema(
     departments: [{ type: String }], // ví dụ: ["YS11", "YS12"]
 
     // Trạng thái phiếu
-    status: {
-      type: String,
-      enum: ["draft", "in_progress", "completed"],
-      default: "draft",
-    },
 
     // Người tạo phiếu
     createdBy: { type: String },
@@ -29,6 +29,19 @@ const inventorySheetSchema = new mongoose.Schema(
     endDate: { type: Date },
 
     note: { type: String },
+
+    // ✅ trạng thái phiếu
+    status: {
+      type: String,
+      enum: ["in_progress", "locked"],
+      default: "in_progress",
+    },
+
+    // ✅ xóa mềm
+    isDeleted: {
+      type: Boolean,
+      default: false,
+    },
   },
   {
     timestamps: true,

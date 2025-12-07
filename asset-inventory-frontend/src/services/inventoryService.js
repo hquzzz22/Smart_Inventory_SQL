@@ -1,0 +1,71 @@
+import api from "./api";
+
+export const inventoryService = {
+  createSheet: async (sheetData) => {
+    const response = await api.post("/inventory-sheets", sheetData);
+    return response.data;
+  },
+
+  getSheets: async () => {
+    const response = await api.get("/inventory-sheets");
+    return response.data;
+  },
+
+  getSheetById: async (id) => {
+    const response = await api.get(`/inventory-sheets/${id}`);
+    return response.data;
+  },
+
+  getSheetAssets: async (sheetId, params) => {
+    const response = await api.get(`/inventory-sheets/${sheetId}/assets`, {
+      params,
+    });
+    return response.data;
+  },
+
+  getSheetAssetsGrouped: async (sheetId, params) => {
+    const response = await api.get(
+      `/inventory-sheets/${sheetId}/assets/grouped`,
+      { params }
+    );
+    return response.data;
+  },
+
+  getSheetSummary: async (sheetId) => {
+    const response = await api.get(`/inventory-sheets/${sheetId}/summary`);
+    return response.data;
+  },
+
+  exportSheetAssets: async (sheetId, status) => {
+    const response = await api.get(`/inventory-sheets/${sheetId}/export`, {
+      params: { status },
+      responseType: "blob",
+    });
+    return response.data;
+  },
+
+  lockSheet: async (id) => {
+    const response = await api.patch(`/inventory-sheets/${id}/lock`);
+    return response.data;
+  },
+
+  unlockSheet: async (id) => {
+    const response = await api.patch(`/inventory-sheets/${id}/unlock`);
+    return response.data;
+  },
+
+  deleteSheet: async (id) => {
+    const response = await api.delete(`/inventory-sheets/${id}`);
+    return response.data;
+  },
+
+  searchSheets: async (params) => {
+    const response = await api.get("/inventory-sheets/search", { params });
+    return response.data;
+  },
+
+  updateCheck: async (checkData) => {
+    const response = await api.post("/inventory-checks", checkData);
+    return response.data;
+  },
+};

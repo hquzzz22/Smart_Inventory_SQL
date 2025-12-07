@@ -12,9 +12,86 @@ const XLSX = require("xlsx");
  * areas: mảng khu vực
  * departments: mảng bộ phận
  */
+// exports.createSheet = async (req, res) => {
+//   try {
+//     let { sheetCode, name, areas, departments, createdBy, note } = req.body;
+
+//     // name bắt buộc (bạn tự đặt tên phiếu)
+//     if (!name || !name.trim()) {
+//       return res.status(400).json({ message: "name (tên phiếu) là bắt buộc" });
+//     }
+
+//     // sheetCode cũng nên có (để sau này tra cứu, in ấn)
+//     if (!sheetCode || !sheetCode.trim()) {
+//       return res
+//         .status(400)
+//         .json({ message: "sheetCode (mã phiếu) là bắt buộc" });
+//     }
+
+//     // Chuẩn hóa areas & departments về dạng mảng
+//     if (!Array.isArray(areas)) {
+//       areas = areas ? [areas] : [];
+//     }
+//     if (!Array.isArray(departments)) {
+//       departments = departments ? [departments] : [];
+//     }
+
+//     // Loại bỏ phần tử rỗng, null
+//     areas = areas.map((a) => (a || "").trim()).filter((a) => a !== "");
+//     departments = departments
+//       .map((d) => (d || "").trim())
+//       .filter((d) => d !== "");
+
+//     // Bắt buộc phải có ít nhất 1 khu vực hoặc 1 bộ phận
+//     if (areas.length === 0 && departments.length === 0) {
+//       return res.status(400).json({
+//         message: "Phiếu phải có ít nhất 1 khu vực hoặc 1 bộ phận",
+//       });
+//     }
+
+//     const sheet = new InventorySheet({
+//       sheetCode: sheetCode.trim(),
+//       name: name.trim(),
+//       areas,
+//       departments,
+//       createdBy: createdBy || null,
+//       note: note || null,
+//       status: "in_progress", // hoặc 'draft' nếu bạn muốn tạo nháp trước
+//     });
+
+//     await sheet.save();
+
+//     res.status(201).json(sheet);
+//   } catch (err) {
+//     console.error("createSheet error:", err);
+//     // bắt lỗi trùng sheetCode (unique)
+//     if (err.code === 11000) {
+//       return res.status(400).json({
+//         message: "sheetCode đã tồn tại, vui lòng dùng mã khác",
+//       });
+//     }
+//     res.status(500).json({ message: "Server error", error: err.message });
+//   }
+// };
+
 exports.createSheet = async (req, res) => {
   try {
-    let { sheetCode, name, areas, departments, createdBy, note } = req.body;
+    let {
+      sheetCode,
+      name,
+      factoryShortName,
+      areas,
+      departments,
+      createdBy,
+      note,
+    } = req.body;
+
+    // ⭐ Validation cho factoryShortName
+    if (!factoryShortName || !factoryShortName.trim()) {
+      return res.status(400).json({
+        message: "factoryShortName (mã xưởng) là bắt buộc",
+      });
+    }
 
     // name bắt buộc (bạn tự đặt tên phiếu)
     if (!name || !name.trim()) {
@@ -52,11 +129,12 @@ exports.createSheet = async (req, res) => {
     const sheet = new InventorySheet({
       sheetCode: sheetCode.trim(),
       name: name.trim(),
+      factoryShortName: factoryShortName.trim(), // ⭐ THÊM DÒNG NÀY
       areas,
       departments,
       createdBy: createdBy || null,
       note: note || null,
-      status: "in_progress", // hoặc 'draft' nếu bạn muốn tạo nháp trước
+      status: "in_progress",
     });
 
     await sheet.save();
@@ -73,14 +151,15 @@ exports.createSheet = async (req, res) => {
     res.status(500).json({ message: "Server error", error: err.message });
   }
 };
-
 /**
  * GET /api/inventory-sheets
  * Lấy danh sách phiếu kiểm kê
  */
 exports.getSheets = async (req, res) => {
   try {
-    const sheets = await InventorySheet.find().sort({ createdAt: -1 });
+    const sheets = await InventorySheet.find({ isDeleted: false }).sort({
+      createdAt: -1,
+    });
     res.json(sheets);
   } catch (err) {
     console.error("getSheets error:", err);
@@ -95,7 +174,7 @@ exports.getSheets = async (req, res) => {
 exports.getSheetById = async (req, res) => {
   try {
     const sheet = await InventorySheet.findById(req.params.id);
-    if (!sheet) {
+    if (!sheet || sheet.isDeleted) {
       return res.status(404).json({ message: "Không tìm thấy phiếu" });
     }
     res.json(sheet);
@@ -126,7 +205,7 @@ exports.getSheetAssets = async (req, res) => {
 
     // 1. Lấy phiếu
     const sheet = await InventorySheet.findById(sheetId);
-    if (!sheet) {
+    if (!sheet || sheet.isDeleted) {
       return res.status(404).json({ message: "Không tìm thấy phiếu kiểm kê" });
     }
 
@@ -226,7 +305,7 @@ exports.getSheetAssetsGrouped = async (req, res) => {
     }
 
     const sheet = await InventorySheet.findById(sheetId);
-    if (!sheet) {
+    if (!sheet || sheet.isDeleted) {
       return res.status(404).json({ message: "Không tìm thấy phiếu kiểm kê" });
     }
 
@@ -328,7 +407,7 @@ exports.getSheetSummary = async (req, res) => {
     }
 
     const sheet = await InventorySheet.findById(sheetId);
-    if (!sheet) {
+    if (!sheet || sheet.isDeleted) {
       return res.status(404).json({ message: "Không tìm thấy phiếu kiểm kê" });
     }
 
@@ -502,6 +581,133 @@ exports.exportSheetAssets = async (req, res) => {
     res.send(buffer);
   } catch (err) {
     console.error("exportSheetAssets error:", err);
+    res.status(500).json({ message: "Server error" });
+  }
+};
+
+/**
+ * PATCH /api/inventory-sheets/:id/lock
+ * Khóa phiếu -> không cho kiểm kê thêm
+ */
+exports.lockSheet = async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.isValidObjectId(id)) {
+      return res.status(400).json({ message: "id không hợp lệ" });
+    }
+
+    const sheet = await InventorySheet.findById(id);
+    if (!sheet || sheet.isDeleted) {
+      return res.status(404).json({ message: "Không tìm thấy phiếu" });
+    }
+
+    sheet.status = "locked";
+    await sheet.save();
+
+    res.json({ message: "Đã khóa phiếu", sheet });
+  } catch (err) {
+    console.error("lockSheet error:", err);
+    res.status(500).json({ message: "Server error" });
+  }
+};
+
+/**
+ * PATCH /api/inventory-sheets/:id/unlock
+ * Mở khóa phiếu
+ */
+exports.unlockSheet = async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.isValidObjectId(id)) {
+      return res.status(400).json({ message: "id không hợp lệ" });
+    }
+
+    const sheet = await InventorySheet.findById(id);
+    if (!sheet || sheet.isDeleted) {
+      return res.status(404).json({ message: "Không tìm thấy phiếu" });
+    }
+
+    sheet.status = "in_progress";
+    await sheet.save();
+
+    res.json({ message: "Đã mở khóa phiếu", sheet });
+  } catch (err) {
+    console.error("unlockSheet error:", err);
+    res.status(500).json({ message: "Server error" });
+  }
+};
+
+/**
+ * DELETE /api/inventory-sheets/:id
+ * Xóa mềm phiếu + xóa luôn dữ liệu kiểm kê của phiếu
+ */
+exports.deleteSheet = async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.isValidObjectId(id)) {
+      return res.status(400).json({ message: "id không hợp lệ" });
+    }
+
+    const sheet = await InventorySheet.findById(id);
+    if (!sheet || sheet.isDeleted) {
+      return res.status(404).json({ message: "Không tìm thấy phiếu" });
+    }
+
+    sheet.isDeleted = true;
+    await sheet.save();
+
+    await InventoryCheck.deleteMany({ sheetId: sheet._id });
+
+    res.json({ message: "Đã xóa phiếu (mềm)" });
+  } catch (err) {
+    console.error("deleteSheet error:", err);
+    res.status(500).json({ message: "Server error" });
+  }
+};
+
+/**
+ * GET /api/inventory-sheets/search
+ * Query:
+ *  - factory
+ *  - fromDate
+ *  - toDate
+ *  - keyword (search sheetCode + name)
+ */
+exports.searchSheets = async (req, res) => {
+  try {
+    const { factory, fromDate, toDate, keyword } = req.query;
+
+    const query = {
+      isDeleted: false,
+    };
+
+    // 🔹 lọc theo xưởng
+    if (factory) {
+      query.factoryShortName = factory;
+    }
+
+    // 🔹 lọc theo thời gian tạo phiếu
+    if (fromDate || toDate) {
+      query.createdAt = {};
+      if (fromDate) {
+        query.createdAt.$gte = new Date(fromDate + "T00:00:00.000Z");
+      }
+      if (toDate) {
+        query.createdAt.$lte = new Date(toDate + "T23:59:59.999Z");
+      }
+    }
+
+    // 🔹 tìm theo tên / mã
+    if (keyword && keyword.trim()) {
+      const regex = new RegExp(keyword.trim(), "i");
+      query.$or = [{ sheetCode: regex }, { name: regex }];
+    }
+
+    const sheets = await InventorySheet.find(query).sort({ createdAt: -1 });
+
+    res.json(sheets);
+  } catch (err) {
+    console.error("searchSheets error:", err);
     res.status(500).json({ message: "Server error" });
   }
 };
