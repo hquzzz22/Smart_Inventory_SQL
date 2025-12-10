@@ -1,9 +1,10 @@
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-
 import { assetService } from "../services/assetService";
 import { useAuth } from "../contexts/AuthContext";
 import AssetFormModal from "../components/AssetFormModal";
+import ImportAssetModal from "../components/ImportAssetModal"; // ✅ MỚI
+import AssetHistoryModal from "../components/AssetHistoryModal"; // ✅ MỚI
 import * as XLSX from "xlsx";
 import { saveAs } from "file-saver";
 
@@ -25,8 +26,13 @@ function AssetManagement() {
 
   const [showModal, setShowModal] = useState(false);
   const [editingAsset, setEditingAsset] = useState(null);
-  const navigate = useNavigate();
 
+  // ✅ MỚI: State cho Import & History
+  const [showImportModal, setShowImportModal] = useState(false);
+  const [showHistoryModal, setShowHistoryModal] = useState(false);
+  const [historyAsset, setHistoryAsset] = useState(null);
+
+  const navigate = useNavigate();
   const { user } = useAuth();
   const isAdmin = user?.role === "admin";
 
@@ -114,6 +120,18 @@ function AssetManagement() {
     loadAssets();
   };
 
+  // ✅ MỚI: Xem lịch sử tài sản
+  const handleViewHistory = (asset) => {
+    setHistoryAsset(asset);
+    setShowHistoryModal(true);
+  };
+
+  // ✅ MỚI: Import success
+  const handleImportSuccess = () => {
+    setShowImportModal(false);
+    loadAssets();
+  };
+
   const handleDelete = async (id, assetCode) => {
     if (!window.confirm(`Bạn có chắc muốn xóa tài sản "${assetCode}"?`)) {
       return;
@@ -135,12 +153,10 @@ function AssetManagement() {
     setSearchTerm("");
   };
 
-  // ✅ MỚI: Xuất Excel
   const handleExportExcel = async () => {
     try {
       setExporting(true);
 
-      // Lấy tất cả dữ liệu theo filter hiện tại
       const params = {};
       if (selectedFactory) params.factory = selectedFactory;
       if (selectedArea) params.area = selectedArea;
@@ -155,7 +171,6 @@ function AssetManagement() {
         return;
       }
 
-      // Chuyển đổi dữ liệu sang định dạng Excel
       const excelData = allAssets.map((asset, index) => ({
         STT: index + 1,
         "Mã tài sản": asset.assetCode || "",
@@ -181,36 +196,33 @@ function AssetManagement() {
           : "",
       }));
 
-      // Tạo workbook và worksheet
       const worksheet = XLSX.utils.json_to_sheet(excelData);
 
-      // Tự động điều chỉnh độ rộng cột
       const columnWidths = [
-        { wch: 5 }, // STT
-        { wch: 15 }, // Mã tài sản
-        { wch: 30 }, // Tên tài sản
-        { wch: 10 }, // Nhà máy
-        { wch: 15 }, // Khu vực
-        { wch: 12 }, // Mã bộ phận
-        { wch: 20 }, // Tên bộ phận
-        { wch: 20 }, // EPC
-        { wch: 15 }, // Part Number
-        { wch: 12 }, // Trạng thái
-        { wch: 12 }, // Nguồn gốc
-        { wch: 30 }, // Đặc điểm kỹ thuật
-        { wch: 12 }, // Ngày mua
-        { wch: 15 }, // Giá trị
-        { wch: 8 }, // Tiền tệ
-        { wch: 20 }, // Nhà sản xuất
-        { wch: 15 }, // Người tạo
-        { wch: 12 }, // Ngày tạo
+        { wch: 5 },
+        { wch: 15 },
+        { wch: 30 },
+        { wch: 10 },
+        { wch: 15 },
+        { wch: 12 },
+        { wch: 20 },
+        { wch: 20 },
+        { wch: 15 },
+        { wch: 12 },
+        { wch: 12 },
+        { wch: 30 },
+        { wch: 12 },
+        { wch: 15 },
+        { wch: 8 },
+        { wch: 15 },
+        { wch: 15 },
+        { wch: 12 },
       ];
       worksheet["!cols"] = columnWidths;
 
       const workbook = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(workbook, worksheet, "Danh sách tài sản");
 
-      // Tạo tên file với thời gian
       const timestamp = new Date()
         .toLocaleString("vi-VN", {
           year: "numeric",
@@ -223,15 +235,11 @@ function AssetManagement() {
         .replace(/,/g, "");
 
       let fileName = `Danh_sach_tai_san_${timestamp}`;
-
-      // Thêm filter vào tên file
       if (selectedFactory) fileName += `_${selectedFactory}`;
       if (selectedArea) fileName += `_${selectedArea}`;
       if (selectedDepartment) fileName += `_${selectedDepartment}`;
-
       fileName += ".xlsx";
 
-      // Xuất file
       const excelBuffer = XLSX.write(workbook, {
         bookType: "xlsx",
         type: "array",
@@ -241,7 +249,6 @@ function AssetManagement() {
       });
 
       saveAs(blob, fileName);
-
       alert(`Đã xuất ${allAssets.length} tài sản thành công!`);
     } catch (err) {
       console.error("Export error:", err);
@@ -265,14 +272,38 @@ function AssetManagement() {
           <h1 className="text-2xl sm:text-3xl font-bold text-gray-900">
             Quản lý Tài sản
           </h1>
-          <div className="flex gap-3">
+          <div className="flex gap-3 flex-wrap">
             <button
               onClick={() => navigate("/")}
-              className="inline-flex items-center gap-3 px-5 py-3 bg-white border-2 border-gray-300 text-gray-700 rounded-xl hover:bg-gray-50 hover:border-gray-400 font-medium transition shadow-md"
+              className="px-5 py-3 bg-white border-2 border-gray-300 text-gray-700 rounded-xl hover:bg-gray-50 hover:border-gray-400 font-medium transition shadow-md"
             >
               ← Quay lại
             </button>
-            {/* Nút Xuất Excel */}
+
+            {/* ✅ MỚI: Nút Import Excel */}
+            {isAdmin && (
+              <button
+                onClick={() => setShowImportModal(true)}
+                className="px-6 py-3 bg-gradient-to-r from-green-500 to-emerald-600 text-white rounded-lg text-sm font-semibold hover:from-green-600 hover:to-emerald-700 transform hover:-translate-y-0.5 transition-all shadow-lg flex items-center gap-2"
+              >
+                <svg
+                  className="w-5 h-5"
+                  fill="none"
+                  stroke="currentColor"
+                  viewBox="0 0 24 24"
+                >
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth={2}
+                    d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"
+                  />
+                </svg>
+                Import Excel
+              </button>
+            )}
+
+            {/* Xuất Excel */}
             <button
               onClick={handleExportExcel}
               disabled={exporting || loading}
@@ -322,6 +353,7 @@ function AssetManagement() {
               )}
             </button>
 
+            {/* Thêm tài sản */}
             {isAdmin && (
               <button
                 onClick={() => handleOpenModal()}
@@ -333,7 +365,7 @@ function AssetManagement() {
           </div>
         </div>
 
-        {/* Filters */}
+        {/* Filters - giữ nguyên như cũ */}
         <div className="bg-white rounded-xl shadow-sm p-4 sm:p-6 mb-6">
           <div className="flex justify-between items-center mb-4">
             <h3 className="text-lg font-semibold text-gray-800">
@@ -355,6 +387,7 @@ function AssetManagement() {
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {/* ... các select filter giữ nguyên ... */}
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-2">
                 Nhà máy
@@ -483,11 +516,9 @@ function AssetManagement() {
                       <th className="px-6 py-3 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
                         Bộ phận
                       </th>
-                      {isAdmin && (
-                        <th className="px-6 py-3 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
-                          Thao tác
-                        </th>
-                      )}
+                      <th className="px-6 py-3 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
+                        Thao tác
+                      </th>
                     </tr>
                   </thead>
                   <tbody className="bg-white divide-y divide-gray-200">
@@ -511,24 +542,35 @@ function AssetManagement() {
                         <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-600">
                           {asset.departmentCode || "-"}
                         </td>
-                        {isAdmin && (
-                          <td className="px-6 py-4 whitespace-nowrap text-sm">
-                            <button
-                              onClick={() => handleOpenModal(asset)}
-                              className="text-indigo-600 hover:text-indigo-900 font-medium mr-4"
-                            >
-                              Sửa
-                            </button>
-                            <button
-                              onClick={() =>
-                                handleDelete(asset._id, asset.assetCode)
-                              }
-                              className="text-red-600 hover:text-red-900 font-medium"
-                            >
-                              Xóa
-                            </button>
-                          </td>
-                        )}
+                        <td className="px-6 py-4 whitespace-nowrap text-sm space-x-3">
+                          {/* ✅ MỚI: Nút xem lịch sử */}
+                          <button
+                            onClick={() => handleViewHistory(asset)}
+                            className="text-blue-600 hover:text-blue-900 font-medium"
+                            title="Xem lịch sử"
+                          >
+                            📜
+                          </button>
+
+                          {isAdmin && (
+                            <>
+                              <button
+                                onClick={() => handleOpenModal(asset)}
+                                className="text-indigo-600 hover:text-indigo-900 font-medium"
+                              >
+                                Sửa
+                              </button>
+                              <button
+                                onClick={() =>
+                                  handleDelete(asset._id, asset.assetCode)
+                                }
+                                className="text-red-600 hover:text-red-900 font-medium"
+                              >
+                                Xóa
+                              </button>
+                            </>
+                          )}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -572,12 +614,32 @@ function AssetManagement() {
         </div>
       </div>
 
+      {/* Modals */}
       {showModal && (
         <AssetFormModal
           asset={editingAsset}
           factories={factories}
           onClose={handleCloseModal}
           onSaveSuccess={handleSaveSuccess}
+        />
+      )}
+
+      {/* ✅ MỚI: Import Modal */}
+      {showImportModal && (
+        <ImportAssetModal
+          onClose={() => setShowImportModal(false)}
+          onImportSuccess={handleImportSuccess}
+        />
+      )}
+
+      {/* ✅ MỚI: History Modal */}
+      {showHistoryModal && historyAsset && (
+        <AssetHistoryModal
+          asset={historyAsset}
+          onClose={() => {
+            setShowHistoryModal(false);
+            setHistoryAsset(null);
+          }}
         />
       )}
     </div>

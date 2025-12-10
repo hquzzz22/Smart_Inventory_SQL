@@ -1,4 +1,5 @@
 const Asset = require("../models/asset.model");
+const AuditLog = require("../models/auditLog.model");
 
 // Lấy danh sách các nhà máy distinct
 exports.getFactories = async (req, res) => {
@@ -135,10 +136,32 @@ exports.getAssetById = async (req, res) => {
 };
 
 // Tạo 1 asset mới
+
+// ✅ CẬP NHẬT: Tạo 1 asset mới + ghi audit log
 exports.createAsset = async (req, res) => {
   try {
     const asset = new Asset(req.body);
     await asset.save();
+
+    // Ghi audit log
+    await AuditLog.create({
+      entityType: "asset",
+      entityId: asset._id,
+      action: "create",
+      performedBy: req.user?.username || "system",
+      performedByName: req.user?.fullName,
+      changes: {
+        new: asset.toObject(),
+      },
+      metadata: {
+        source: "web",
+        assetCode: asset.assetCode,
+        assetName: asset.assetName,
+        ipAddress: req.ip,
+        userAgent: req.get("user-agent"),
+      },
+    });
+
     res.status(201).json(asset);
   } catch (err) {
     console.error("createAsset error:", err);
@@ -146,17 +169,52 @@ exports.createAsset = async (req, res) => {
   }
 };
 
-// Cập nhật tài sản
+// ✅ CẬP NHẬT: Cập nhật tài sản + ghi audit log
 exports.updateAsset = async (req, res) => {
   try {
+    // Lấy giá trị cũ trước khi update
+    const oldAsset = await Asset.findById(req.params.id).lean();
+
+    if (!oldAsset) {
+      return res.status(404).json({ message: "Không tìm thấy tài sản" });
+    }
+
     const asset = await Asset.findByIdAndUpdate(req.params.id, req.body, {
       new: true,
       runValidators: true,
     });
 
-    if (!asset) {
-      return res.status(404).json({ message: "Không tìm thấy tài sản" });
-    }
+    // So sánh và ghi lại những field thay đổi
+    const changedFields = {};
+    Object.keys(req.body).forEach((key) => {
+      if (JSON.stringify(oldAsset[key]) !== JSON.stringify(req.body[key])) {
+        changedFields[key] = {
+          old: oldAsset[key],
+          new: req.body[key],
+        };
+      }
+    });
+
+    // Ghi audit log
+    await AuditLog.create({
+      entityType: "asset",
+      entityId: asset._id,
+      action: "update",
+      performedBy: req.user?.username || "system",
+      performedByName: req.user?.fullName,
+      changes: {
+        old: oldAsset,
+        new: asset.toObject(),
+        fields: changedFields,
+      },
+      metadata: {
+        source: "web",
+        assetCode: asset.assetCode,
+        assetName: asset.assetName,
+        ipAddress: req.ip,
+        userAgent: req.get("user-agent"),
+      },
+    });
 
     res.json(asset);
   } catch (err) {
@@ -165,7 +223,7 @@ exports.updateAsset = async (req, res) => {
   }
 };
 
-// Xóa tài sản
+// ✅ CẬP NHẬT: Xóa tài sản + ghi audit log
 exports.deleteAsset = async (req, res) => {
   try {
     const asset = await Asset.findByIdAndDelete(req.params.id);
@@ -173,6 +231,25 @@ exports.deleteAsset = async (req, res) => {
     if (!asset) {
       return res.status(404).json({ message: "Không tìm thấy tài sản" });
     }
+
+    // Ghi audit log
+    await AuditLog.create({
+      entityType: "asset",
+      entityId: asset._id,
+      action: "delete",
+      performedBy: req.user?.username || "system",
+      performedByName: req.user?.fullName,
+      changes: {
+        old: asset.toObject(),
+      },
+      metadata: {
+        source: "web",
+        assetCode: asset.assetCode,
+        assetName: asset.assetName,
+        ipAddress: req.ip,
+        userAgent: req.get("user-agent"),
+      },
+    });
 
     res.json({ message: "Đã xóa tài sản thành công" });
   } catch (err) {

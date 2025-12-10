@@ -121,66 +121,6 @@ function SheetList() {
   return (
     <div className="min-h-screen bg-gray-50">
       {/* Header */}
-      <header className="bg-white shadow-sm">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4">
-          <div className="flex flex-col gap-4">
-            {/* Top row */}
-            <div className="flex items-center justify-between">
-              <h1 className="text-2xl font-bold text-gray-900">
-                Hệ thống Kiểm kê Tài sản
-              </h1>
-              <div className="flex items-center gap-3">
-                <span className="text-sm text-gray-600">
-                  Xin chào, <strong>{user?.fullName || user?.username}</strong>
-                </span>
-                <button
-                  onClick={handleLogout}
-                  className="px-4 py-2 bg-white text-gray-700 border border-gray-300 rounded-lg text-sm font-medium hover:bg-gray-50 transition-colors"
-                >
-                  Đăng xuất
-                </button>
-              </div>
-            </div>
-
-            {/* Navigation */}
-            <nav className="flex gap-2 border-t pt-3">
-              <Link
-                to="/"
-                className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
-                  location.pathname === "/"
-                    ? "bg-indigo-100 text-indigo-700"
-                    : "text-gray-600 hover:bg-gray-100"
-                }`}
-              >
-                📋 Phiếu kiểm kê
-              </Link>
-              <Link
-                to="/assets"
-                className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
-                  location.pathname === "/assets"
-                    ? "bg-indigo-100 text-indigo-700"
-                    : "text-gray-600 hover:bg-gray-100"
-                }`}
-              >
-                📦 Quản lý tài sản
-              </Link>
-              {/* /* ⭐ CHỈ ADMIN MỚI THẤY */}
-              {user?.role === "admin" && (
-                <Link
-                  to="/users"
-                  className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors whitespace-nowrap ${
-                    location.pathname === "/users"
-                      ? "bg-indigo-100 text-indigo-700"
-                      : "text-gray-600 hover:bg-gray-100"
-                  }`}
-                >
-                  👥 Quản lý User
-                </Link>
-              )}
-            </nav>
-          </div>
-        </div>
-      </header>
 
       {/* Main Content */}
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">

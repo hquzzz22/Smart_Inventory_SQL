@@ -37,14 +37,14 @@ router.get(
 
 router.patch(
   "/:id/lock",
-  // requireAuth,
-  // requireRole("admin"),
+  requireAuth,
+  requireRole("admin"),
   sheetController.lockSheet
 );
 router.patch(
   "/:id/unlock",
-  // requireAuth,
-  // requireRole("admin"),
+  requireAuth,
+  requireRole("admin"),
   sheetController.unlockSheet
 );
 router.delete(

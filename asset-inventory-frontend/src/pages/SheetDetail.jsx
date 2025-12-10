@@ -85,6 +85,7 @@ function SheetDetail() {
             : asset
         )
       );
+      setSearchTerm("");
 
       loadSummary();
     } catch (err) {
