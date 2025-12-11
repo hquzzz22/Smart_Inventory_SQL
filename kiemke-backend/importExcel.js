@@ -5,7 +5,7 @@ const Asset = require("./src/models/asset.model");
 
 // ====== CONFIG ======
 const MONGODB_URI = process.env.MONGODB_URI;
-const EXCEL_FILE = "C:/data2.xlsx"; // đổi nếu bạn để chỗ khác
+const EXCEL_FILE = "C:/data.xlsx"; // đổi nếu bạn để chỗ khác
 // ====================
 
 async function importExcel() {

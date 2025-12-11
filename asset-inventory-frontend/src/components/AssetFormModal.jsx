@@ -2,33 +2,38 @@ import { useState, useEffect } from "react";
 import { assetService } from "../services/assetService";
 
 function AssetFormModal({ asset, factories, onClose, onSaveSuccess }) {
-  const [areas, setAreas] = useState([]);
-  const [departments, setDepartments] = useState([]);
+  const [areas, setAreas] = useState([]); //danh sách khu vực khi chọn nhà máy sẽ hiển thị danh sách khu vực
+  const [departments, setDepartments] = useState([]); //danh sách bộ phận khi chọn nhà máy sẽ hiển thị danh sách bộ phận
 
   const [formData, setFormData] = useState({
-    factoryShortName: "",
-    departmentCode: "",
-    departmentNameZh: "",
+    //dữ liệu form
+    factoryShortName: "", //nhà máy
+    departmentCode: "", //mã bộ phận
+    departmentNameZh: "", //tên bộ phận
     area: "",
-    assetCode: "",
-    assetName: "",
+    assetCode: "", //mã tài sản
+    assetName: "", //tên tài sản
     epc: "",
-    partNumber: "",
-    specification: "",
+    partNumber: "", //mã vật tư
+    specification: "", //đặc điểm kỹ thuật
     assetStatus: "",
-    assetSource: "",
-    assetId: "",
-    purchaseDate: "",
-    originalValue: "",
-    currency: "",
-    manufacturer: "",
+    assetSource: "", //nguồn gốc
+    assetId: "", //id tài sản
+    purchaseDate: "", //ngày mua
+    originalValue: "", //giá trị ban đầu
+    currency: "", //tiền tệ
+    manufacturer: "", //nhà sản xuất
   });
 
   const [manualInput, setManualInput] = useState({
+    //trạng thái khi nhập thủ công khi là false thì sẽ mặc định là chọn từ select
     factory: false,
     area: false,
     department: false,
   });
+
+  //useEffect xử lý khi assets thay đổi (mode edit)
+  //useEffect chỉ chạy lại khi asset thay đổi.
 
   useEffect(() => {
     if (asset) {
@@ -53,7 +58,7 @@ function AssetFormModal({ asset, factories, onClose, onSaveSuccess }) {
         manufacturer: asset.manufacturer || "",
       });
 
-      const factoryExists = factories.includes(asset.factoryShortName);
+      const factoryExists = factories.includes(asset.factoryShortName); // factoryExists  kiểu dữ liệu kiểu bolean  kiểm tra tên nhà máy có trong  mảng factories hay không
       setManualInput({
         factory: !factoryExists && !!asset.factoryShortName,
         area: false,
@@ -66,6 +71,8 @@ function AssetFormModal({ asset, factories, onClose, onSaveSuccess }) {
     }
   }, [asset]);
 
+  // Nếu có factoryShortName và nó có trong danh sách nhà máy chuẩn
+  // → gọi loadMetaByFactory để load areas và departments tương ứng với nhà máy đó.
   const loadMetaByFactory = async (factory) => {
     try {
       const data = await assetService.getMetaByFactory(factory);

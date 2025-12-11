@@ -187,34 +187,62 @@ exports.updateAsset = async (req, res) => {
     // So sánh và ghi lại những field thay đổi
     const changedFields = {};
     Object.keys(req.body).forEach((key) => {
-      if (JSON.stringify(oldAsset[key]) !== JSON.stringify(req.body[key])) {
+      // Bỏ qua các field hệ thống
+      if (
+        key === "_id" ||
+        key === "__v" ||
+        key === "createdAt" ||
+        key === "updatedAt"
+      ) {
+        return;
+      }
+
+      const oldValue = oldAsset[key];
+      const newValue = req.body[key];
+
+      // So sánh giá trị (xử lý null, undefined, empty string)
+      const oldStr =
+        oldValue === null || oldValue === undefined ? "" : String(oldValue);
+      const newStr =
+        newValue === null || newValue === undefined ? "" : String(newValue);
+
+      if (oldStr !== newStr) {
         changedFields[key] = {
-          old: oldAsset[key],
-          new: req.body[key],
+          old: oldValue,
+          new: newValue,
         };
       }
     });
 
-    // Ghi audit log
-    await AuditLog.create({
-      entityType: "asset",
-      entityId: asset._id,
-      action: "update",
-      performedBy: req.user?.username || "system",
-      performedByName: req.user?.fullName,
-      changes: {
-        old: oldAsset,
-        new: asset.toObject(),
-        fields: changedFields,
-      },
-      metadata: {
-        source: "web",
-        assetCode: asset.assetCode,
-        assetName: asset.assetName,
-        ipAddress: req.ip,
-        userAgent: req.get("user-agent"),
-      },
-    });
+    // Chỉ ghi log nếu có thay đổi
+    if (Object.keys(changedFields).length > 0) {
+      await AuditLog.create({
+        entityType: "asset",
+        entityId: asset._id,
+        action: "update",
+        performedBy: req.user?.username || "system",
+        performedByName: req.user?.fullName,
+        changes: {
+          old: oldAsset,
+          new: asset.toObject(),
+          fields: changedFields,
+        },
+        metadata: {
+          source: "web",
+          assetCode: asset.assetCode,
+          assetName: asset.assetName,
+          ipAddress: req.ip,
+          userAgent: req.get("user-agent"),
+        },
+      });
+
+      console.log(`✅ Audit log created for asset ${asset.assetCode}:`, {
+        changedFieldsCount: Object.keys(changedFields).length,
+        fields: Object.keys(changedFields),
+      });
+    } else {
+      console.log(`ℹ️ No changes detected for asset ${asset.assetCode}`);
+    }
 
     res.json(asset);
   } catch (err) {
