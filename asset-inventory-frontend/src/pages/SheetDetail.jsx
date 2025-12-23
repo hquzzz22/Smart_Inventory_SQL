@@ -1,6 +1,7 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { inventoryService } from "../services/inventoryService";
+import { userService } from "../services/userService";
 import { useAuth } from "../contexts/AuthContext";
 
 function SheetDetail() {
@@ -12,18 +13,48 @@ function SheetDetail() {
   const [statusFilter, setStatusFilter] = useState("all");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [currentPage, setCurrentPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [totalAssets, setTotalAssets] = useState(0);
+  const pageSize = 50; // Số items mỗi trang
   const navigate = useNavigate();
   const { user } = useAuth();
+
+  // ✅ Phân công user
+  const [users, setUsers] = useState([]);
+  const [selectedUserIds, setSelectedUserIds] = useState([]);
+  const [userSearch, setUserSearch] = useState("");
+  const [isEditingAssignments, setIsEditingAssignments] = useState(false);
+  const [savingAssignments, setSavingAssignments] = useState(false);
 
   useEffect(() => {
     loadSheet();
     loadSummary();
-    loadAssets();
+    setCurrentPage(1);
+    loadAssets(1);
+    loadUsers();
   }, [id]);
 
+  // Khi sheet được load, cập nhật selectedUserIds từ assignments
   useEffect(() => {
-    loadAssets();
+    if (sheet?.assignments && sheet.assignments.length > 0) {
+      const assignedUserIds = sheet.assignments
+        .map((a) => a.userId)
+        .filter((id) => id);
+      setSelectedUserIds(assignedUserIds);
+    } else {
+      setSelectedUserIds([]);
+    }
+  }, [sheet]);
+
+  useEffect(() => {
+    setCurrentPage(1); // Reset về trang 1 khi filter hoặc search thay đổi
+    loadAssets(1);
   }, [statusFilter, searchTerm]);
+
+  useEffect(() => {
+    loadAssets(currentPage);
+  }, [currentPage]);
 
   const loadSheet = async () => {
     try {
@@ -44,16 +75,117 @@ function SheetDetail() {
     }
   };
 
-  const loadAssets = async () => {
+  const loadUsers = async () => {
+    try {
+      const data = await userService.getAllUsers();
+      // Chỉ lấy user có role checker hoặc admin, và đang active
+      const activeUsers = data.filter(
+        (u) => (u.role === "checker" || u.role === "admin") && u.isActive
+      );
+      setUsers(activeUsers);
+    } catch (err) {
+      console.error("Error loading users:", err);
+    }
+  };
+
+  // Filter users by search term (tìm theo username hoặc tên)
+  const filteredUsers = useMemo(() => {
+    if (!userSearch.trim()) return users;
+    const searchLower = userSearch.toLowerCase().trim();
+    const searchTerms = searchLower.split(/\s+/).filter((t) => t.length > 0);
+
+    return users.filter((u) => {
+      const username = (u.username || "").toLowerCase();
+      const fullName = (u.fullName || "").toLowerCase();
+
+      // Tìm theo username
+      if (username.includes(searchLower)) return true;
+
+      // Tìm theo fullName (nếu có)
+      if (fullName && fullName.includes(searchLower)) return true;
+
+      // Tìm theo từng từ trong fullName (nếu có nhiều từ)
+      if (fullName && searchTerms.length > 0) {
+        const nameWords = fullName.split(/\s+/);
+        const allTermsMatch = searchTerms.every((term) =>
+          nameWords.some((word) => word.includes(term))
+        );
+        if (allTermsMatch) return true;
+      }
+
+      return false;
+    });
+  }, [users, userSearch]);
+
+  const handleUserToggle = (userId) => {
+    setSelectedUserIds((prev) =>
+      prev.includes(userId)
+        ? prev.filter((id) => id !== userId)
+        : [...prev, userId]
+    );
+  };
+
+  const handleSaveAssignments = async () => {
+    try {
+      setSavingAssignments(true);
+
+      // Tạo danh sách assignments từ selectedUserIds
+      const assignments = selectedUserIds.map((userId) => {
+        const user = users.find((u) => u._id === userId);
+        if (!user) return null;
+
+        return {
+          userId: user._id, // Mongoose sẽ tự convert string sang ObjectId
+          username: user.username,
+          fullName: user.fullName || user.username,
+          areas: sheet?.areas || [],
+          departments: sheet?.departments || [],
+        };
+      }).filter((a) => a !== null);
+
+      console.log("Sending assignments:", {
+        sheetId: id,
+        assignmentsCount: assignments.length,
+        assignments: assignments.map((a) => ({
+          userId: a.userId,
+          username: a.username,
+        })),
+      });
+
+      await inventoryService.updateAssignments(id, assignments);
+
+      // Reload sheet để cập nhật assignments
+      await loadSheet();
+
+      setIsEditingAssignments(false);
+      alert("Cập nhật phân công thành công!");
+    } catch (err) {
+      alert(
+        "Không thể cập nhật phân công: " +
+          (err.response?.data?.message || err.message)
+      );
+    } finally {
+      setSavingAssignments(false);
+    }
+  };
+
+  const loadAssets = async (page = currentPage) => {
     try {
       setLoading(true);
-      const params = {};
+      const params = {
+        page: page,
+        limit: pageSize,
+      };
       if (searchTerm) params.search = searchTerm;
       if (statusFilter === "checked") params.status = "checked";
       if (statusFilter === "unchecked") params.status = "unchecked";
 
-      const data = await inventoryService.getSheetAssets(id, params);
-      setAssets(data);
+      const result = await inventoryService.getSheetAssets(id, params);
+      setAssets(result.data || []);
+      if (result.pagination) {
+        setTotalPages(result.pagination.totalPages || 1);
+        setTotalAssets(result.pagination.total || 0);
+      }
     } catch (err) {
       setError("Không thể tải danh sách tài sản");
       console.error(err);
@@ -243,6 +375,159 @@ function SheetDetail() {
               </p>
             </div>
           )}
+
+          {/* ✅ Phân công người kiểm kê */}
+          <div className="mt-6 pt-6 border-t border-gray-200">
+            <h3 className="text-lg font-semibold text-gray-900 mb-4">
+              Phân công người kiểm kê
+            </h3>
+
+            {user?.role === "admin" && !isEditingAssignments && (
+              <button
+                onClick={() => setIsEditingAssignments(true)}
+                className="mb-4 px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-semibold hover:bg-indigo-700 transition-colors"
+              >
+                Cập nhật phân công
+              </button>
+            )}
+
+            {isEditingAssignments && user?.role === "admin" ? (
+              <div className="space-y-4">
+                {/* Hướng dẫn và tìm kiếm */}
+                <div className="flex items-start justify-between gap-4">
+                  <p className="text-sm text-gray-700 flex-1">
+                    Chọn user có vai trò{" "}
+                    <span className="font-semibold">checker</span> hoặc{" "}
+                    <span className="font-semibold">admin</span> được phép kiểm
+                    kê phiếu này.
+                  </p>
+                  <input
+                    type="text"
+                    value={userSearch}
+                    onChange={(e) => setUserSearch(e.target.value)}
+                    placeholder="Tìm theo username hoặc họ"
+                    className="w-64 px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 focus:outline-none"
+                  />
+                </div>
+
+                {/* Danh sách checkbox chọn user */}
+                <div className="border border-gray-200 rounded-lg bg-white overflow-hidden">
+                  <div className="max-h-64 overflow-y-auto">
+                    {filteredUsers.length === 0 ? (
+                      <p className="text-sm text-gray-500 text-center py-8">
+                        {userSearch
+                          ? `Không tìm thấy user nào với "${userSearch}"`
+                          : "Không có user nào"}
+                      </p>
+                    ) : (
+                      <div className="divide-y divide-gray-100">
+                        {filteredUsers.map((u) => (
+                          <label
+                            key={u._id}
+                            className="flex items-start gap-3 p-4 hover:bg-gray-50 cursor-pointer transition-colors"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={selectedUserIds.includes(u._id)}
+                              onChange={() => handleUserToggle(u._id)}
+                              disabled={savingAssignments}
+                              className="mt-1 w-4 h-4 text-indigo-600 border-gray-300 rounded focus:ring-indigo-500"
+                            />
+                            <div className="flex-1">
+                              <p className="text-sm font-semibold text-gray-900">
+                                {u.username}
+                              </p>
+                              <p className="text-xs text-gray-600 mt-0.5">
+                                {u.fullName || u.username} •{" "}
+                                {u.role.charAt(0).toUpperCase() +
+                                  u.role.slice(1)}
+                              </p>
+                            </div>
+                          </label>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Nút lưu và hủy */}
+                <div className="flex justify-end gap-3">
+                  <button
+                    onClick={() => {
+                      setIsEditingAssignments(false);
+                      // Reset về assignments hiện tại
+                      if (sheet?.assignments && sheet.assignments.length > 0) {
+                        const assignedUserIds = sheet.assignments
+                          .map((a) => a.userId)
+                          .filter((id) => id);
+                        setSelectedUserIds(assignedUserIds);
+                      } else {
+                        setSelectedUserIds([]);
+                      }
+                    }}
+                    disabled={savingAssignments}
+                    className="px-4 py-2 bg-white text-gray-700 border border-gray-300 rounded-lg text-sm font-semibold hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                  >
+                    Hủy
+                  </button>
+                  <button
+                    onClick={handleSaveAssignments}
+                    disabled={savingAssignments}
+                    className="px-6 py-2 bg-indigo-600 text-white rounded-lg text-sm font-semibold hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                  >
+                    {savingAssignments ? "Đang lưu..." : "Lưu phân công"}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                {/* Hiển thị danh sách user được phân công */}
+                {sheet.assignments && sheet.assignments.length > 0 ? (
+                  <div className="border border-gray-200 rounded-lg bg-white overflow-hidden">
+                    <div className="max-h-64 overflow-y-auto">
+                      <div className="divide-y divide-gray-100">
+                        {sheet.assignments.map((assignment, index) => (
+                          <div
+                            key={index}
+                            className="flex items-start gap-3 p-4 hover:bg-gray-50"
+                          >
+                            <div className="w-4 h-4 mt-1 flex items-center justify-center">
+                              <div className="w-4 h-4 border-2 border-indigo-600 rounded bg-indigo-600"></div>
+                            </div>
+                            <div className="flex-1">
+                              <p className="text-sm font-semibold text-gray-900">
+                                {assignment.username}
+                              </p>
+                              <p className="text-xs text-gray-600 mt-0.5">
+                                {assignment.fullName || assignment.username} •{" "}
+                                {assignment.areas?.length > 0 ||
+                                assignment.departments?.length > 0
+                                  ? "Checker"
+                                  : "Checker"}
+                              </p>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="p-4 bg-gray-50 border border-gray-200 rounded-lg">
+                    <p className="text-sm text-gray-500 text-center">
+                      Chưa có user nào được phân công. Tất cả user có quyền
+                      đều có thể kiểm kê phiếu này.
+                    </p>
+                  </div>
+                )}
+
+                {/* Footer text */}
+                <p className="text-xs text-gray-500 mt-4">
+                  Với user checker, nếu không có trong danh sách này thì sẽ
+                  không thể cập nhật trạng thái kiểm kê trong phiếu.
+                </p>
+              </>
+            )}
+          </div>
         </div>
 
         {/* Summary Cards */}
@@ -445,6 +730,50 @@ function SheetDetail() {
                     ))}
                   </tbody>
                 </table>
+              </div>
+            </div>
+          )}
+
+          {/* Pagination Controls */}
+          {!loading && assets.length > 0 && totalPages > 1 && (
+            <div className="mt-6 flex items-center justify-between border-t border-gray-200 pt-4">
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => {
+                    if (currentPage > 1) {
+                      setCurrentPage(currentPage - 1);
+                    }
+                  }}
+                  disabled={currentPage === 1}
+                  className={`px-4 py-2 rounded-lg text-sm font-semibold transition-colors ${
+                    currentPage === 1
+                      ? "bg-gray-100 text-gray-400 cursor-not-allowed"
+                      : "bg-indigo-600 text-white hover:bg-indigo-700"
+                  }`}
+                >
+                  ← Trước
+                </button>
+                <span className="px-4 py-2 bg-gray-100 rounded-lg text-sm font-semibold text-gray-700">
+                  {currentPage} / {totalPages}
+                </span>
+                <button
+                  onClick={() => {
+                    if (currentPage < totalPages) {
+                      setCurrentPage(currentPage + 1);
+                    }
+                  }}
+                  disabled={currentPage === totalPages}
+                  className={`px-4 py-2 rounded-lg text-sm font-semibold transition-colors ${
+                    currentPage === totalPages
+                      ? "bg-gray-100 text-gray-400 cursor-not-allowed"
+                      : "bg-indigo-600 text-white hover:bg-indigo-700"
+                  }`}
+                >
+                  Sau →
+                </button>
+              </div>
+              <div className="text-sm text-gray-600">
+                Hiển thị {((currentPage - 1) * pageSize) + 1} - {Math.min(currentPage * pageSize, totalAssets)} trong tổng số {totalAssets} tài sản
               </div>
             </div>
           )}

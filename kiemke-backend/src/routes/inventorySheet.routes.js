@@ -18,7 +18,9 @@ router.get(
 // Nhóm tài sản (nếu bạn đã thêm grouped)
 router.get("/:sheetId/assets/grouped", sheetController.getSheetAssetsGrouped);
 
-router.get("/search", sheetController.searchSheets);
+// Tìm kiếm phiếu (lọc theo xưởng, thời gian, keyword)
+// ✅ BẮT BUỘC đăng nhập để còn lọc theo assignments cho checker
+router.get("/search", requireAuth, sheetController.searchSheets);
 
 // Danh sách tài sản theo phiếu (có filter)
 router.get(
@@ -33,6 +35,30 @@ router.get(
   // requireAuth,
   // requireRole("checker", "admin"),
   sheetController.exportSheetAssets
+);
+
+// ✅ MỚI: GET /api/inventory-sheets/:sheetId/extra-scanned - Lấy danh sách quét thừa
+router.get(
+  "/:sheetId/extra-scanned",
+  // requireAuth,
+  // requireRole("checker", "admin"),
+  sheetController.getExtraScannedAssets
+);
+
+// ✅ MỚI: DELETE /api/inventory-sheets/:sheetId/extra-scanned/:assetId - Xóa một quét thừa
+router.delete(
+  "/:sheetId/extra-scanned/:assetId",
+  requireAuth,
+  requireRole("checker", "admin"),
+  sheetController.deleteExtraScanned
+);
+
+// ✅ MỚI: DELETE /api/inventory-sheets/:sheetId/extra-scanned - Xóa tất cả quét thừa
+router.delete(
+  "/:sheetId/extra-scanned",
+  requireAuth,
+  requireRole("checker", "admin"),
+  sheetController.deleteAllExtraScanned
 );
 
 router.patch(
@@ -54,19 +80,26 @@ router.delete(
   sheetController.deleteSheet
 );
 
+// ✅ Cập nhật phân công user (PHẢI ĐẶT TRƯỚC route /:id)
+router.patch(
+  "/:id/assignments",
+  requireAuth,
+  requireRole("admin"), // Chỉ admin mới được cập nhật phân công
+  sheetController.updateAssignments
+);
+
 // Chi tiết 1 phiếu
 router.get(
   "/:id",
-  // requireAuth,
-  // requireRole("checker", "admin"),
+  requireAuth, // ✅ Cần auth để kiểm tra quyền truy cập
   sheetController.getSheetById
 );
 
 // Tạo phiếu
 router.post(
   "/",
-  // requireAuth,
-  // requireRole("checker", "admin"),
+  requireAuth, // ✅ Cần auth để lấy thông tin user phân công
+  requireRole("admin", "checker"), // Chỉ admin và checker mới tạo được phiếu
   sheetController.createSheet
 );
 

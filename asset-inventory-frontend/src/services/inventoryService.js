@@ -20,7 +20,24 @@ export const inventoryService = {
     const response = await api.get(`/inventory-sheets/${sheetId}/assets`, {
       params,
     });
-    return response.data;
+    // Backend trả về { data: [...], pagination: {...} }
+    // Trả về cả data và pagination để frontend có thể dùng
+    if (response.data?.data && response.data?.pagination) {
+      return {
+        data: response.data.data,
+        pagination: response.data.pagination,
+      };
+    }
+    // Backward compatible: nếu response là array trực tiếp
+    return {
+      data: Array.isArray(response.data) ? response.data : [],
+      pagination: {
+        page: 1,
+        limit: response.data?.length || 0,
+        total: Array.isArray(response.data) ? response.data.length : 0,
+        totalPages: 1,
+      },
+    };
   },
 
   getSheetAssetsGrouped: async (sheetId, params) => {
@@ -66,6 +83,14 @@ export const inventoryService = {
 
   updateCheck: async (checkData) => {
     const response = await api.post("/inventory-checks", checkData);
+    return response.data;
+  },
+
+  updateAssignments: async (sheetId, assignments) => {
+    const response = await api.patch(
+      `/inventory-sheets/${sheetId}/assignments`,
+      { assignments }
+    );
     return response.data;
   },
 };

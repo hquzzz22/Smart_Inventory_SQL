@@ -42,6 +42,37 @@ const inventorySheetSchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
+
+    // ✅ Phân công kiểm kê cho user
+    assignments: [
+      {
+        userId: {
+          type: mongoose.Schema.Types.ObjectId,
+          ref: "User",
+          required: true,
+        },
+        username: {
+          type: String,
+          required: true,
+        },
+        fullName: {
+          type: String,
+        },
+        // Các khu vực user này phụ trách
+        areas: [{ type: String }],
+        // Các bộ phận user này phụ trách
+        departments: [{ type: String }],
+        // Người phân công
+        assignedBy: {
+          type: String,
+        },
+        // Thời gian phân công
+        assignedAt: {
+          type: Date,
+          default: Date.now,
+        },
+      },
+    ],
   },
   {
     timestamps: true,

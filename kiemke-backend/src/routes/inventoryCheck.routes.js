@@ -12,4 +12,12 @@ router.post(
   checkController.updateCheck
 );
 
+// ✅ MỚI: POST /api/inventory-checks/batch-by-epc - Kiểm kê hàng loạt từ EPC
+router.post(
+  "/batch-by-epc",
+  requireAuth,
+  requireRole("checker", "admin"),
+  checkController.batchCheckByEpc
+);
+
 module.exports = router;

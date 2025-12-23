@@ -2,10 +2,16 @@ const mongoose = require("mongoose");
 
 const auditLogSchema = new mongoose.Schema(
   {
-    // Loại entity: asset, inventorySheet, inventoryCheck, user
+    // Loại entity: asset, inventorySheet, inventoryCheck, extraScanned, user
     entityType: {
       type: String,
-      enum: ["asset", "inventorySheet", "inventoryCheck", "user"],
+      enum: [
+        "asset",
+        "inventorySheet",
+        "inventoryCheck",
+        "extraScanned", // ✅ THÊM DÒNG NÀY
+        "user",
+      ],
       required: true,
       index: true,
     },
@@ -17,7 +23,7 @@ const auditLogSchema = new mongoose.Schema(
       index: true,
     },
 
-    // Hành động: create, update, delete, check, uncheck, lock, unlock
+    // Hành động: create, update, delete, check, uncheck, lock, unlock, scan
     action: {
       type: String,
       enum: [
@@ -28,6 +34,7 @@ const auditLogSchema = new mongoose.Schema(
         "uncheck",
         "lock",
         "unlock",
+        "scan", // ✅ THÊM DÒNG NÀY (cho quét thừa)
       ],
       required: true,
       index: true,
@@ -60,19 +67,22 @@ const auditLogSchema = new mongoose.Schema(
       userAgent: String,
 
       // Thông tin thêm tùy theo từng action
-      source: String, // "web", "api", "import", "mobile"
-      
+      source: String, // "web", "api", "import", "mobile", "scanner"
+
       // Đối với asset
       assetCode: String,
       assetName: String,
-      
+
       // Đối với sheet
       sheetCode: String,
       sheetName: String,
-      
+
       // Đối với import
       fileName: String,
       rowNumber: Number,
+
+      // ✅ THÊM: Đối với quét thừa
+      epc: String,
     },
   },
   {
