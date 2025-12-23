@@ -1,0 +1,122 @@
+.asset-label:last-child {
+  margin-bottom: 0;
+  /* Không tạo thêm trang trống sau tem cuối cùng */
+  page-break-after: auto;
+}
+@page {
+  /* Khổ tem thực 70x20mm + 3mm khoảng cách */
+  size: 70mm 23mm;
+  margin: 0;
+}
+
+/* Container for all labels */
+.print-sheet {
+  width: 70mm;
+  margin: 0 auto;
+  display: none; /* ẩn khi xem màn hình; chỉ hiện khi in */
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+/* Single label */
+.asset-label {
+  width: 70mm;
+  height: 20mm;
+  box-sizing: border-box;
+  /* Đẩy nội dung lên một chút để khoảng cách trên/dưới nhìn cân hơn */
+  padding: 3mm 3mm 1mm 3mm;
+  display: flex;
+  align-items: center;
+  justify-content: center; /* căn giữa theo chiều dọc cho trên/dưới đều nhau */
+  gap: 3mm;
+  margin: 0 0 3mm 0; /* 3mm khoảng cách phía dưới */
+  page-break-after: always;
+  page-break-inside: avoid;
+}
+
+/* QR box */
+.qr-box {
+  width: 16mm;
+  height: 16mm;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 16mm;
+}
+
+.qr-box canvas {
+  width: 16mm !important;
+  height: 16mm !important;
+}
+
+/* Text area */
+.label-info {
+  display: flex;
+  flex-direction: column;
+  align-items: center; /* căn giữa ngang như mẫu */
+  justify-content: center;
+  flex: 1;
+  min-width: 0;
+  text-align: center;
+}
+
+.label-title {
+  font-weight: 700;
+  font-size: 11px; /* tiêu đề to hơn chút */
+  letter-spacing: 2px;
+  margin-bottom: 1mm;
+}
+
+.label-code {
+  font-weight: 700;
+  font-size: 26px; /* mã to và đậm hơn */
+  letter-spacing: 0.5px;
+  word-break: break-word;
+  text-align: center;
+  max-width: 100%;
+}
+
+/* On screen preview helper */
+@media screen {
+  /* Ẩn vùng in trên màn hình */
+  .print-sheet {
+    display: none;
+  }
+}
+
+/* Chế độ in */
+@media print {
+  html,
+  body {
+    margin: 0;
+    padding: 0;
+    width: 70mm;
+  }
+
+  /* Ẩn toàn bộ node cấp 1 trong body */
+  body > * {
+    display: none !important;
+  }
+
+  /* Chỉ hiển thị vùng in */
+  #asset-print-root {
+    display: block !important;
+    position: static;
+    width: 70mm;
+  }
+
+  #asset-print-root * {
+    /* Chỉ bật lại hiển thị, không ghi đè kiểu display (giữ flex, block...) */
+    visibility: visible !important;
+  }
+
+  .print-sheet {
+    display: flex !important;
+    flex-direction: column;
+    width: 70mm;
+  }
+
+  .asset-label {
+    page-break-inside: avoid;
+  }
+}

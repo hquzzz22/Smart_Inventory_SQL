@@ -1,10 +1,11 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { assetService } from "../services/assetService";
 import { useAuth } from "../contexts/AuthContext";
 import AssetFormModal from "../components/AssetFormModal";
 import ImportAssetModal from "../components/ImportAssetModal"; // ✅ MỚI
 import AssetHistoryModal from "../components/AssetHistoryModal"; // ✅ MỚI
+import AssetLabels from "../components/AssetLabels";
 import * as XLSX from "xlsx";
 import { saveAs } from "file-saver";
 
@@ -23,6 +24,9 @@ function AssetManagement() {
   const [exporting, setExporting] = useState(false);
   const [pagination, setPagination] = useState(null);
   const [currentPage, setCurrentPage] = useState(1);
+  const [selectedAssetIds, setSelectedAssetIds] = useState([]);
+  const [printAssets, setPrintAssets] = useState([]);
+  const [shouldPrint, setShouldPrint] = useState(false);
 
   const [showModal, setShowModal] = useState(false);
   const [editingAsset, setEditingAsset] = useState(null);
@@ -35,6 +39,7 @@ function AssetManagement() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const isAdmin = user?.role === "admin";
+  const printRef = useRef(null);
 
   useEffect(() => {
     loadFactories();
@@ -62,6 +67,29 @@ function AssetManagement() {
     selectedDepartment,
     searchTerm,
   ]);
+
+  // Reset selection khi danh sách thay đổi
+  useEffect(() => {
+    setSelectedAssetIds([]);
+  }, [assets]);
+
+  // Thực hiện lệnh in sau khi danh sách tem đã render
+  useEffect(() => {
+    if (shouldPrint && printAssets.length > 0) {
+      const timer = setTimeout(() => {
+        window.print();
+      }, 100);
+      return () => clearTimeout(timer);
+    }
+    return undefined;
+  }, [shouldPrint, printAssets]);
+
+  // Reset cờ afterprint
+  useEffect(() => {
+    const handleAfterPrint = () => setShouldPrint(false);
+    window.addEventListener("afterprint", handleAfterPrint);
+    return () => window.removeEventListener("afterprint", handleAfterPrint);
+  }, []);
 
   const loadFactories = async () => {
     try {
@@ -151,6 +179,41 @@ function AssetManagement() {
     setSelectedArea("");
     setSelectedDepartment("");
     setSearchTerm("");
+  };
+
+  // ===== In tem tài sản =====
+  const handleToggleSelectAll = (checked) => {
+    if (checked) {
+      setSelectedAssetIds(assets.map((a) => a._id));
+    } else {
+      setSelectedAssetIds([]);
+    }
+  };
+
+  const handleToggleSelect = (id, checked) => {
+    if (checked) {
+      setSelectedAssetIds((prev) => [...new Set([...prev, id])]);
+    } else {
+      setSelectedAssetIds((prev) => prev.filter((x) => x !== id));
+    }
+  };
+
+  const handlePrintAssets = (list) => {
+    if (!list || list.length === 0) {
+      alert("Chưa chọn tài sản để in tem.");
+      return;
+    }
+    setPrintAssets(list);
+    setShouldPrint(true);
+  };
+
+  const handlePrintSelected = () => {
+    const list = assets.filter((a) => selectedAssetIds.includes(a._id));
+    handlePrintAssets(list);
+  };
+
+  const handlePrintSingle = (asset) => {
+    handlePrintAssets([asset]);
   };
 
   const handleExportExcel = async () => {
@@ -302,6 +365,28 @@ function AssetManagement() {
                 Import Excel
               </button>
             )}
+
+            {/* In tem đã chọn */}
+            <button
+              onClick={handlePrintSelected}
+              disabled={selectedAssetIds.length === 0}
+              className="px-6 py-3 bg-gradient-to-r from-slate-600 to-slate-700 text-white rounded-lg text-sm font-semibold hover:from-slate-700 hover:to-slate-800 transform hover:-translate-y-0.5 transition-all shadow-lg disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+            >
+              <svg
+                className="w-4 h-4"
+                fill="none"
+                stroke="currentColor"
+                viewBox="0 0 24 24"
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth={2}
+                  d="M12 8v8m4-4H8m13 0a9 9 0 11-18 0 9 9 0 0118 0z"
+                />
+              </svg>
+              In tem đã chọn ({selectedAssetIds.length})
+            </button>
 
             {/* Xuất Excel */}
             <button
@@ -501,6 +586,18 @@ function AssetManagement() {
                 <table className="min-w-full divide-y divide-gray-200">
                   <thead className="bg-gray-50">
                     <tr>
+                      <th className="px-4 py-3 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
+                        <input
+                          type="checkbox"
+                          checked={
+                            assets.length > 0 &&
+                            selectedAssetIds.length === assets.length
+                          }
+                          onChange={(e) =>
+                            handleToggleSelectAll(e.target.checked)
+                          }
+                        />
+                      </th>
                       <th className="px-6 py-3 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
                         Mã tài sản
                       </th>
@@ -527,6 +624,15 @@ function AssetManagement() {
                         key={asset._id}
                         className="hover:bg-gray-50 transition-colors"
                       >
+                        <td className="px-4 py-4 whitespace-nowrap">
+                          <input
+                            type="checkbox"
+                            checked={selectedAssetIds.includes(asset._id)}
+                            onChange={(e) =>
+                              handleToggleSelect(asset._id, e.target.checked)
+                            }
+                          />
+                        </td>
                         <td className="px-6 py-4 whitespace-nowrap text-sm font-mono font-semibold text-indigo-600">
                           {asset.assetCode}
                         </td>
@@ -550,6 +656,15 @@ function AssetManagement() {
                             title="Xem lịch sử"
                           >
                             📜
+                          </button>
+
+                          {/* In tem */}
+                          <button
+                            onClick={() => handlePrintSingle(asset)}
+                            className="text-green-600 hover:text-green-900 font-medium"
+                            title="In tem tài sản"
+                          >
+                            In tem
                           </button>
 
                           {isAdmin && (
@@ -642,6 +757,9 @@ function AssetManagement() {
           }}
         />
       )}
+
+      {/* Khu vực in tem (ẩn trên màn hình, chỉ dùng khi in) */}
+      <AssetLabels ref={printRef} assets={printAssets} />
     </div>
   );
 }
