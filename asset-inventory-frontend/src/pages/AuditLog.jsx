@@ -4,6 +4,21 @@ import { auditLogService } from "../services/auditLogService";
 import { useAuth } from "../contexts/AuthContext";
 
 function AuditLog() {
+  const navigate = useNavigate();
+  const { user } = useAuth();
+
+  // Kiểm tra quyền admin - nếu không phải admin thì redirect về trang chủ
+  useEffect(() => {
+    if (user && user.role !== "admin") {
+      navigate("/", { replace: true });
+    }
+  }, [user, navigate]);
+
+  // Nếu không phải admin thì không render gì cả
+  if (!user || user.role !== "admin") {
+    return null;
+  }
+
   const [logs, setLogs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [pagination, setPagination] = useState(null);
@@ -15,13 +30,6 @@ function AuditLog() {
   const [performedBy, setPerformedBy] = useState("");
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
-
-  const navigate = useNavigate();
-  const { user } = useAuth();
-
-  useEffect(() => {
-    loadLogs();
-  }, [currentPage, entityType, action, performedBy, fromDate, toDate]);
 
   const loadLogs = async () => {
     try {
@@ -46,6 +54,12 @@ function AuditLog() {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    if (user?.role === "admin") {
+      loadLogs();
+    }
+  }, [currentPage, entityType, action, performedBy, fromDate, toDate, user]);
 
   const handleClearFilters = () => {
     setEntityType("");

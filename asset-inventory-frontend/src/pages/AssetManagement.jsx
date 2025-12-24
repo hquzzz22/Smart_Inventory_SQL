@@ -73,16 +73,88 @@ function AssetManagement() {
     setSelectedAssetIds([]);
   }, [assets]);
 
+  // Chuyển đổi canvas QRCode thành image để đảm bảo in đúng
+  const convertCanvasToImage = () => {
+    const qrCanvases = document.querySelectorAll('#asset-print-root canvas');
+    const convertedImages = [];
+    
+    qrCanvases.forEach((canvas, index) => {
+      try {
+        if (canvas && canvas.width > 0 && canvas.height > 0) {
+          // Chuyển canvas thành data URL
+          const dataURL = canvas.toDataURL('image/png');
+          
+          // Tạo img element mới
+          const img = document.createElement('img');
+          img.src = dataURL;
+          img.style.width = '16mm';
+          img.style.height = '16mm';
+          img.style.display = 'block';
+          img.className = 'qr-image-print';
+          
+          // Thay thế canvas bằng img
+          const parent = canvas.parentElement;
+          if (parent) {
+            parent.insertBefore(img, canvas);
+            canvas.style.display = 'none';
+            convertedImages.push({ canvas, img });
+          }
+        }
+      } catch (error) {
+        console.warn('Error converting QR canvas to image:', error);
+      }
+    });
+    
+    return convertedImages;
+  };
+
+  // Khôi phục canvas sau khi in
+  const restoreCanvas = (convertedImages) => {
+    convertedImages.forEach(({ canvas, img }) => {
+      if (canvas && img && img.parentElement) {
+        canvas.style.display = '';
+        img.parentElement.removeChild(img);
+      }
+    });
+  };
+
   // Thực hiện lệnh in sau khi danh sách tem đã render
   useEffect(() => {
     if (shouldPrint && printAssets.length > 0) {
       const timer = setTimeout(() => {
-        window.print();
-      }, 100);
+        // Chuyển canvas thành image trước khi in
+        const convertedImages = convertCanvasToImage();
+        
+        // Chờ một chút để image được render
+        setTimeout(() => {
+          window.print();
+          
+          // Sau khi in xong, khôi phục lại canvas
+          setTimeout(() => {
+            restoreCanvas(convertedImages);
+          }, 500);
+        }, 50);
+      }, 200);
       return () => clearTimeout(timer);
     }
     return undefined;
   }, [shouldPrint, printAssets]);
+
+  // Xử lý beforeprint để đảm bảo image được render đúng
+  useEffect(() => {
+    const handleBeforePrint = () => {
+      // Đảm bảo tất cả image QRCode hiển thị đúng
+      const qrImages = document.querySelectorAll('#asset-print-root .qr-image-print');
+      qrImages.forEach((img) => {
+        img.style.display = 'block';
+        img.style.visibility = 'visible';
+        img.style.opacity = '1';
+      });
+    };
+
+    window.addEventListener("beforeprint", handleBeforePrint);
+    return () => window.removeEventListener("beforeprint", handleBeforePrint);
+  }, []);
 
   // Reset cờ afterprint
   useEffect(() => {
@@ -148,8 +220,12 @@ function AssetManagement() {
     loadAssets();
   };
 
-  // ✅ MỚI: Xem lịch sử tài sản
+  // ✅ MỚI: Xem lịch sử tài sản - chỉ admin
   const handleViewHistory = (asset) => {
+    if (!isAdmin) {
+      alert("Chỉ quản trị viên mới được phép xem lịch sử thay đổi.");
+      return;
+    }
     setHistoryAsset(asset);
     setShowHistoryModal(true);
   };
@@ -199,6 +275,11 @@ function AssetManagement() {
   };
 
   const handlePrintAssets = (list) => {
+    // Chỉ admin mới được in tem
+    if (!isAdmin) {
+      alert("Chỉ quản trị viên mới được phép in tem.");
+      return;
+    }
     if (!list || list.length === 0) {
       alert("Chưa chọn tài sản để in tem.");
       return;
@@ -366,27 +447,29 @@ function AssetManagement() {
               </button>
             )}
 
-            {/* In tem đã chọn */}
-            <button
-              onClick={handlePrintSelected}
-              disabled={selectedAssetIds.length === 0}
-              className="px-6 py-3 bg-gradient-to-r from-slate-600 to-slate-700 text-white rounded-lg text-sm font-semibold hover:from-slate-700 hover:to-slate-800 transform hover:-translate-y-0.5 transition-all shadow-lg disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
-            >
-              <svg
-                className="w-4 h-4"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
+            {/* In tem đã chọn - chỉ admin */}
+            {isAdmin && (
+              <button
+                onClick={handlePrintSelected}
+                disabled={selectedAssetIds.length === 0}
+                className="px-6 py-3 bg-gradient-to-r from-slate-600 to-slate-700 text-white rounded-lg text-sm font-semibold hover:from-slate-700 hover:to-slate-800 transform hover:-translate-y-0.5 transition-all shadow-lg disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
               >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={2}
-                  d="M12 8v8m4-4H8m13 0a9 9 0 11-18 0 9 9 0 0118 0z"
-                />
-              </svg>
-              In tem đã chọn ({selectedAssetIds.length})
-            </button>
+                <svg
+                  className="w-4 h-4"
+                  fill="none"
+                  stroke="currentColor"
+                  viewBox="0 0 24 24"
+                >
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth={2}
+                    d="M12 8v8m4-4H8m13 0a9 9 0 11-18 0 9 9 0 0118 0z"
+                  />
+                </svg>
+                In tem đã chọn ({selectedAssetIds.length})
+              </button>
+            )}
 
             {/* Xuất Excel */}
             <button
@@ -649,23 +732,27 @@ function AssetManagement() {
                           {asset.departmentCode || "-"}
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap text-sm space-x-3">
-                          {/* ✅ MỚI: Nút xem lịch sử */}
-                          <button
-                            onClick={() => handleViewHistory(asset)}
-                            className="text-blue-600 hover:text-blue-900 font-medium"
-                            title="Xem lịch sử"
-                          >
-                            📜
-                          </button>
+                          {/* ✅ MỚI: Nút xem lịch sử - chỉ admin */}
+                          {isAdmin && (
+                            <button
+                              onClick={() => handleViewHistory(asset)}
+                              className="text-blue-600 hover:text-blue-900 font-medium"
+                              title="Xem lịch sử"
+                            >
+                              📜
+                            </button>
+                          )}
 
-                          {/* In tem */}
-                          <button
-                            onClick={() => handlePrintSingle(asset)}
-                            className="text-green-600 hover:text-green-900 font-medium"
-                            title="In tem tài sản"
-                          >
-                            In tem
-                          </button>
+                          {/* In tem - chỉ admin */}
+                          {isAdmin && (
+                            <button
+                              onClick={() => handlePrintSingle(asset)}
+                              className="text-green-600 hover:text-green-900 font-medium"
+                              title="In tem tài sản"
+                            >
+                              In tem
+                            </button>
+                          )}
 
                           {isAdmin && (
                             <>

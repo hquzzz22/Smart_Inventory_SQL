@@ -49,6 +49,12 @@
   height: 16mm !important;
 }
 
+.qr-box .qr-image-print {
+  width: 16mm !important;
+  height: 16mm !important;
+  display: block;
+}
+
 /* Text area */
 .label-info {
   display: flex;
@@ -118,5 +124,19 @@
 
   .asset-label {
     page-break-inside: avoid;
+  }
+
+  /* Đảm bảo QR image hiển thị đúng khi in */
+  .qr-box .qr-image-print {
+    display: block !important;
+    visibility: visible !important;
+    opacity: 1 !important;
+    width: 16mm !important;
+    height: 16mm !important;
+  }
+
+  /* Ẩn canvas khi đã chuyển thành image */
+  .qr-box canvas[style*="display: none"] {
+    display: none !important;
   }
 }

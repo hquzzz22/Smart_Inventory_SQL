@@ -9,7 +9,7 @@ import retrofit2.converter.gson.GsonConverterFactory
 import java.util.concurrent.TimeUnit
 
 object RetrofitClient {
-    private const val BASE_URL = "http://192.168.11.122:8000/api/" // 10.0.2.2 là localhost cho Android Emulator
+    private const val BASE_URL = "http://192.168.11.116:8000/api/" // 10.0.2.2 là localhost cho Android Emulator
     // Nếu test trên thiết bị thật, thay bằng IP máy tính: "http://192.168.x.x:8000/api/"
     
     private val loggingInterceptor = HttpLoggingInterceptor().apply {
@@ -55,6 +55,8 @@ object RetrofitClient {
     
     val apiService: ApiService = retrofit.create(ApiService::class.java)
 }
+
+
 
 
 

@@ -7,7 +7,12 @@ const router = express.Router();
 // Tất cả routes đều yêu cầu đăng nhập
 
 // Lấy danh sách audit logs (có filter)
-router.get("/", requireAuth, auditLogController.getAuditLogs);
+router.get(
+  "/",
+  requireAuth,
+  requireRole("admin"),
+  auditLogController.getAuditLogs
+);
 
 // Thống kê audit logs (chỉ admin)
 router.get(
@@ -18,10 +23,20 @@ router.get(
 );
 
 // Lịch sử thay đổi của 1 tài sản
-router.get("/asset/:assetId", requireAuth, auditLogController.getAssetHistory);
+router.get(
+  "/asset/:assetId",
+  requireAuth,
+  requireRole("admin"),
+  auditLogController.getAssetHistory
+);
 
 // Lịch sử thay đổi của 1 phiếu kiểm kê
-router.get("/sheet/:sheetId", requireAuth, auditLogController.getSheetHistory);
+router.get(
+  "/sheet/:sheetId",
+  requireAuth,
+  requireRole("admin"),
+  auditLogController.getSheetHistory
+);
 
 // Xóa logs cũ (chỉ admin)
 router.delete(
