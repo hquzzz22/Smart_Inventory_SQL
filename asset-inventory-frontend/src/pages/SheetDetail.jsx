@@ -652,7 +652,7 @@ function SheetDetail() {
         {/* Summary Cards */}
         {summary && (
           <div className="mb-6">
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-4">
+            <div className="grid grid-cols-3 lg:grid-cols-5 gap-4 mb-4">
               <div className="bg-gradient-to-br from-indigo-500 to-purple-600 rounded-xl p-6 text-white">
                 <div className="text-3xl sm:text-4xl font-bold mb-2">
                   {summary.totalAssets}
@@ -677,15 +677,24 @@ function SheetDetail() {
                 </div>
                 <div className="text-sm opacity-90">Tiến độ</div>
               </div>
+
+              <div className="bg-gradient-to-r from-slate-500 to-slate-600 rounded-xl p-4 text-white">
+                <div className="text-3xl sm:text-4xl font-bold mb-2">
+                  {extraTotal}
+                </div>
+                <div className="text-sm opacity-90">
+                  Quét thừa (EPC không thuộc phiếu)
+                </div>
+              </div>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 mt-2">
+            {/* <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 mt-2">
               <div className="bg-gradient-to-r from-slate-500 to-slate-600 rounded-xl p-4 text-white">
                 <div className="text-2xl font-bold">{extraTotal}</div>
                 <div className="text-sm opacity-90">
                   Quét thừa (EPC không thuộc phiếu)
                 </div>
               </div>
-            </div>
+            </div> */}
             <div className="w-full h-3 bg-gray-200 rounded-full overflow-hidden">
               <div
                 className="h-full bg-gradient-to-r from-green-500 to-green-600 transition-all duration-300"
@@ -706,7 +715,21 @@ function SheetDetail() {
                   : "text-gray-700 hover:bg-white"
               }`}
             >
-              Tài sản
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                fill="none"
+                viewBox="0 0 24 24"
+                strokeWidth={1.5}
+                stroke="currentColor"
+                className="size-6"
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  d="M9 3.75H6.912a2.25 2.25 0 0 0-2.15 1.588L2.35 13.177a2.25 2.25 0 0 0-.1.661V18a2.25 2.25 0 0 0 2.25 2.25h15A2.25 2.25 0 0 0 21.75 18v-4.162c0-.224-.034-.447-.1-.661L19.24 5.338a2.25 2.25 0 0 0-2.15-1.588H15M2.25 13.5h3.86a2.25 2.25 0 0 1 2.012 1.244l.256.512a2.25 2.25 0 0 0 2.013 1.244h3.218a2.25 2.25 0 0 0 2.013-1.244l.256-.512a2.25 2.25 0 0 1 2.013-1.244h3.859M12 3v8.25m0 0-3-3m3 3 3-3"
+                />
+              </svg>
+              Tài sản trong phiếu
             </button>
             <button
               onClick={() => setViewMode("extra")}
@@ -716,7 +739,21 @@ function SheetDetail() {
                   : "text-gray-700 hover:bg-white"
               }`}
             >
-              Quét thừa
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                fill="none"
+                viewBox="0 0 24 24"
+                strokeWidth={1.5}
+                stroke="currentColor"
+                className="size-6"
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  d="m20.25 7.5-.625 10.632a2.25 2.25 0 0 1-2.247 2.118H6.622a2.25 2.25 0 0 1-2.247-2.118L3.75 7.5m6 4.125 2.25 2.25m0 0 2.25 2.25M12 13.875l2.25-2.25M12 13.875l-2.25 2.25M3.375 7.5h17.25c.621 0 1.125-.504 1.125-1.125v-1.5c0-.621-.504-1.125-1.125-1.125H3.375c-.621 0-1.125.504-1.125 1.125v1.5c0 .621.504 1.125 1.125 1.125Z"
+                />
+              </svg>
+              Tài sản ngoài phiếu
             </button>
           </div>
         </div>
@@ -790,6 +827,17 @@ function SheetDetail() {
                   }`}
                 >
                   Chưa kiểm
+                </button>
+
+                <button
+                  onClick={() => setViewMode("extra")}
+                  className={`px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
+                    viewMode === "extra"
+                      ? "bg-white text-indigo-600 shadow"
+                      : "text-gray-700 hover:bg-white"
+                  }`}
+                >
+                  Quét thừa
                 </button>
               </div>
             </div>
