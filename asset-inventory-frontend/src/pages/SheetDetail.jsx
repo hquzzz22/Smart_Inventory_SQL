@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from "react";
 import { useParams, useNavigate } from "react-router-dom";
+import * as XLSX from "xlsx";
 import { inventoryService } from "../services/inventoryService";
 import { userService } from "../services/userService";
 import { useAuth } from "../contexts/AuthContext";
@@ -16,9 +17,23 @@ function SheetDetail() {
   const [currentPage, setCurrentPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [totalAssets, setTotalAssets] = useState(0);
+  const [viewMode, setViewMode] = useState("assets"); // assets | extra
   const pageSize = 50; // Số items mỗi trang
   const navigate = useNavigate();
   const { user } = useAuth();
+
+  // Quét thừa
+  const [extraScanned, setExtraScanned] = useState([]);
+  const [extraSearch, setExtraSearch] = useState("");
+  const [extraPage, setExtraPage] = useState(1);
+  const [extraPagination, setExtraPagination] = useState({
+    page: 1,
+    totalPages: 1,
+    total: 0,
+  });
+  const [extraTotal, setExtraTotal] = useState(0);
+  const [extraLoading, setExtraLoading] = useState(false);
+  const [extraExporting, setExtraExporting] = useState(false);
 
   // ✅ Phân công user
   const [users, setUsers] = useState([]);
@@ -32,6 +47,7 @@ function SheetDetail() {
     loadSummary();
     setCurrentPage(1);
     loadAssets(1);
+    loadExtraScanned(1);
     loadUsers();
   }, [id]);
 
@@ -55,6 +71,15 @@ function SheetDetail() {
   useEffect(() => {
     loadAssets(currentPage);
   }, [currentPage]);
+
+  useEffect(() => {
+    setExtraPage(1);
+    loadExtraScanned(1);
+  }, [extraSearch]);
+
+  useEffect(() => {
+    loadExtraScanned(extraPage);
+  }, [extraPage]);
 
   const loadSheet = async () => {
     try {
@@ -130,18 +155,20 @@ function SheetDetail() {
       setSavingAssignments(true);
 
       // Tạo danh sách assignments từ selectedUserIds
-      const assignments = selectedUserIds.map((userId) => {
-        const user = users.find((u) => u._id === userId);
-        if (!user) return null;
+      const assignments = selectedUserIds
+        .map((userId) => {
+          const user = users.find((u) => u._id === userId);
+          if (!user) return null;
 
-        return {
-          userId: user._id, // Mongoose sẽ tự convert string sang ObjectId
-          username: user.username,
-          fullName: user.fullName || user.username,
-          areas: sheet?.areas || [],
-          departments: sheet?.departments || [],
-        };
-      }).filter((a) => a !== null);
+          return {
+            userId: user._id, // Mongoose sẽ tự convert string sang ObjectId
+            username: user.username,
+            fullName: user.fullName || user.username,
+            areas: sheet?.areas || [],
+            departments: sheet?.departments || [],
+          };
+        })
+        .filter((a) => a !== null);
 
       console.log("Sending assignments:", {
         sheetId: id,
@@ -243,6 +270,98 @@ function SheetDetail() {
       alert(
         "Không thể xuất file: " + (err.response?.data?.message || err.message)
       );
+    }
+  };
+
+  // ===== Quét thừa =====
+  const loadExtraScanned = async (page = extraPage) => {
+    try {
+      setExtraLoading(true);
+      const params = {
+        page,
+        limit: 50,
+      };
+      if (extraSearch) params.search = extraSearch;
+      const result = await inventoryService.getExtraScanned(id, params);
+      setExtraScanned(result.data || []);
+      if (result.pagination) {
+        setExtraPagination({
+          page: result.pagination.page || 1,
+          totalPages: result.pagination.totalPages || 1,
+          total: result.pagination.total || 0,
+        });
+        setExtraTotal(result.pagination.total || 0);
+      }
+    } catch (err) {
+      console.error("Không thể tải danh sách quét thừa", err);
+    } finally {
+      setExtraLoading(false);
+    }
+  };
+
+  const handleDeleteExtra = async (assetId) => {
+    if (!window.confirm("Bạn chắc chắn xóa bản ghi quét thừa này?")) return;
+    try {
+      await inventoryService.deleteExtraScanned(id, assetId);
+      loadExtraScanned(extraPage);
+    } catch (err) {
+      alert("Không thể xóa: " + (err.response?.data?.message || err.message));
+    }
+  };
+
+  const handleDeleteAllExtra = async () => {
+    if (
+      !window.confirm(
+        "Bạn chắc chắn xóa TẤT CẢ bản ghi quét thừa của phiếu này?"
+      )
+    )
+      return;
+    try {
+      await inventoryService.deleteAllExtraScanned(id);
+      loadExtraScanned(1);
+    } catch (err) {
+      alert(
+        "Không thể xóa tất cả: " + (err.response?.data?.message || err.message)
+      );
+    }
+  };
+
+  const handleExportExtra = async () => {
+    try {
+      setExtraExporting(true);
+      // Lấy tất cả quét thừa (set limit lớn)
+      const result = await inventoryService.getExtraScanned(id, {
+        page: 1,
+        limit: 5000,
+        search: extraSearch || undefined,
+      });
+      const rows = (result.data || []).map((item, idx) => ({
+        STT: idx + 1,
+        EPC: item.epc || "",
+        MaTaiSan: item.assetCode || "",
+        TenTaiSan: item.assetName || "",
+        NhaMay: item.factoryShortName || "",
+        KhuVuc: item.area || "",
+        BoPhan: item.departmentCode || "",
+        BoPhanTen: item.departmentName || "",
+        QuetBoi: item.scannedBy || "",
+        ThoiGianQuet: item.scannedAt
+          ? new Date(item.scannedAt).toLocaleString()
+          : "",
+        GhiChu: item.note || "",
+      }));
+      const ws = XLSX.utils.json_to_sheet(rows);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, "QuetThua");
+      const fileName = `${sheet?.sheetCode || "sheet"}_quet-thua.xlsx`;
+      XLSX.writeFile(wb, fileName);
+    } catch (err) {
+      alert(
+        "Không thể xuất quét thừa: " +
+          (err.response?.data?.message || err.message)
+      );
+    } finally {
+      setExtraExporting(false);
     }
   };
 
@@ -514,8 +633,8 @@ function SheetDetail() {
                 ) : (
                   <div className="p-4 bg-gray-50 border border-gray-200 rounded-lg">
                     <p className="text-sm text-gray-500 text-center">
-                      Chưa có user nào được phân công. Tất cả user có quyền
-                      đều có thể kiểm kê phiếu này.
+                      Chưa có user nào được phân công. Tất cả user có quyền đều
+                      có thể kiểm kê phiếu này.
                     </p>
                   </div>
                 )}
@@ -559,6 +678,14 @@ function SheetDetail() {
                 <div className="text-sm opacity-90">Tiến độ</div>
               </div>
             </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 mt-2">
+              <div className="bg-gradient-to-r from-slate-500 to-slate-600 rounded-xl p-4 text-white">
+                <div className="text-2xl font-bold">{extraTotal}</div>
+                <div className="text-sm opacity-90">
+                  Quét thừa (EPC không thuộc phiếu)
+                </div>
+              </div>
+            </div>
             <div className="w-full h-3 bg-gray-200 rounded-full overflow-hidden">
               <div
                 className="h-full bg-gradient-to-r from-green-500 to-green-600 transition-all duration-300"
@@ -568,216 +695,449 @@ function SheetDetail() {
           </div>
         )}
 
+        {/* Toggle Assets / Extra */}
+        <div className="flex items-center gap-3 mb-4">
+          <div className="flex gap-2 bg-gray-100 p-1 rounded-lg">
+            <button
+              onClick={() => setViewMode("assets")}
+              className={`px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
+                viewMode === "assets"
+                  ? "bg-white text-indigo-600 shadow"
+                  : "text-gray-700 hover:bg-white"
+              }`}
+            >
+              Tài sản
+            </button>
+            <button
+              onClick={() => setViewMode("extra")}
+              className={`px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
+                viewMode === "extra"
+                  ? "bg-white text-indigo-600 shadow"
+                  : "text-gray-700 hover:bg-white"
+              }`}
+            >
+              Quét thừa
+            </button>
+          </div>
+        </div>
+
         {/* Assets Section */}
-        <div className="bg-white rounded-xl shadow-sm p-6 sm:p-8">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
-            <h2 className="text-xl sm:text-2xl font-bold text-gray-900">
-              Danh sách tài sản
-            </h2>
-            <div className="flex flex-wrap gap-2">
-              <button
-                onClick={() => handleExport()}
-                className="px-4 py-2 bg-green-500 text-white rounded-lg text-sm font-semibold hover:bg-green-600 transition-colors"
-              >
-                Xuất tất cả
-              </button>
-              <button
-                onClick={() => handleExport("checked")}
-                className="px-4 py-2 bg-green-500 text-white rounded-lg text-sm font-semibold hover:bg-green-600 transition-colors"
-              >
-                Xuất đã kiểm
-              </button>
-              <button
-                onClick={() => handleExport("unchecked")}
-                className="px-4 py-2 bg-green-500 text-white rounded-lg text-sm font-semibold hover:bg-green-600 transition-colors"
-              >
-                Xuất chưa kiểm
-              </button>
+        {viewMode === "assets" && (
+          <div className="bg-white rounded-xl shadow-sm p-6 sm:p-8">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
+              <h2 className="text-xl sm:text-2xl font-bold text-gray-900">
+                Danh sách tài sản
+              </h2>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  onClick={() => handleExport()}
+                  className="px-4 py-2 bg-green-500 text-white rounded-lg text-sm font-semibold hover:bg-green-600 transition-colors"
+                >
+                  Xuất tất cả
+                </button>
+                <button
+                  onClick={() => handleExport("checked")}
+                  className="px-4 py-2 bg-green-500 text-white rounded-lg text-sm font-semibold hover:bg-green-600 transition-colors"
+                >
+                  Xuất đã kiểm
+                </button>
+                <button
+                  onClick={() => handleExport("unchecked")}
+                  className="px-4 py-2 bg-green-500 text-white rounded-lg text-sm font-semibold hover:bg-green-600 transition-colors"
+                >
+                  Xuất chưa kiểm
+                </button>
+              </div>
             </div>
-          </div>
 
-          {/* Filters */}
-          <div className="flex flex-col lg:flex-row gap-4 mb-6">
-            <input
-              type="text"
-              placeholder="Tìm kiếm theo mã, tên tài sản..."
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              className="flex-1 px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
-            />
+            {/* Filters */}
+            <div className="flex flex-col lg:flex-row gap-4 mb-6">
+              <input
+                type="text"
+                placeholder="Tìm kiếm theo mã, tên tài sản..."
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                className="flex-1 px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
+              />
 
-            <div className="flex gap-2 bg-gray-100 p-1 rounded-lg">
-              <button
-                onClick={() => setStatusFilter("all")}
-                className={`px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
-                  statusFilter === "all"
-                    ? "bg-white text-indigo-600 shadow"
-                    : "text-gray-700 hover:bg-white"
-                }`}
-              >
-                Tất cả
-              </button>
-              <button
-                onClick={() => setStatusFilter("checked")}
-                className={`px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
-                  statusFilter === "checked"
-                    ? "bg-white text-indigo-600 shadow"
-                    : "text-gray-700 hover:bg-white"
-                }`}
-              >
-                Đã kiểm
-              </button>
-              <button
-                onClick={() => setStatusFilter("unchecked")}
-                className={`px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
-                  statusFilter === "unchecked"
-                    ? "bg-white text-indigo-600 shadow"
-                    : "text-gray-700 hover:bg-white"
-                }`}
-              >
-                Chưa kiểm
-              </button>
+              <div className="flex gap-2 bg-gray-100 p-1 rounded-lg">
+                <button
+                  onClick={() => setStatusFilter("all")}
+                  className={`px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
+                    statusFilter === "all"
+                      ? "bg-white text-indigo-600 shadow"
+                      : "text-gray-700 hover:bg-white"
+                  }`}
+                >
+                  Tất cả
+                </button>
+                <button
+                  onClick={() => setStatusFilter("checked")}
+                  className={`px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
+                    statusFilter === "checked"
+                      ? "bg-white text-indigo-600 shadow"
+                      : "text-gray-700 hover:bg-white"
+                  }`}
+                >
+                  Đã kiểm
+                </button>
+                <button
+                  onClick={() => setStatusFilter("unchecked")}
+                  className={`px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
+                    statusFilter === "unchecked"
+                      ? "bg-white text-indigo-600 shadow"
+                      : "text-gray-700 hover:bg-white"
+                  }`}
+                >
+                  Chưa kiểm
+                </button>
+              </div>
             </div>
-          </div>
 
-          {/* Assets Table */}
-          {loading ? (
-            <div className="text-center py-12 text-gray-600">Đang tải...</div>
-          ) : error ? (
-            <div className="p-4 bg-red-50 border border-red-200 text-red-800 rounded-lg">
-              {error}
-            </div>
-          ) : assets.length === 0 ? (
-            <div className="text-center py-12 text-gray-500">
-              Không tìm thấy tài sản nào
-            </div>
-          ) : (
-            <div className="overflow-x-auto -mx-6 sm:mx-0">
-              <div className="inline-block min-w-full align-middle">
-                <table className="min-w-full divide-y divide-gray-200">
-                  <thead className="bg-gray-50">
-                    <tr>
-                      <th className="px-6 py-3 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
-                        Mã tài sản
-                      </th>
-                      <th className="px-6 py-3 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
-                        Tên tài sản
-                      </th>
-                      <th className="hidden md:table-cell px-6 py-3 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
-                        Khu vực
-                      </th>
-                      <th className="hidden lg:table-cell px-6 py-3 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
-                        Bộ phận
-                      </th>
-                      <th className="px-6 py-3 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
-                        Trạng thái
-                      </th>
-                      {canCheck && (
+            {/* Assets Table */}
+            {loading ? (
+              <div className="text-center py-12 text-gray-600">Đang tải...</div>
+            ) : error ? (
+              <div className="p-4 bg-red-50 border border-red-200 text-red-800 rounded-lg">
+                {error}
+              </div>
+            ) : assets.length === 0 ? (
+              <div className="text-center py-12 text-gray-500">
+                Không tìm thấy tài sản nào
+              </div>
+            ) : (
+              <div className="overflow-x-auto -mx-6 sm:mx-0">
+                <div className="inline-block min-w-full align-middle">
+                  <table className="min-w-full divide-y divide-gray-200">
+                    <thead className="bg-gray-50">
+                      <tr>
                         <th className="px-6 py-3 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
-                          Thao tác
+                          Mã tài sản
                         </th>
-                      )}
-                    </tr>
-                  </thead>
-                  <tbody className="bg-white divide-y divide-gray-200">
-                    {assets.map((asset) => (
-                      <tr
-                        key={asset._id}
-                        className={
-                          asset.checked ? "bg-green-50" : "hover:bg-gray-50"
-                        }
-                      >
-                        <td className="px-6 py-4 whitespace-nowrap text-sm font-mono font-semibold text-indigo-600">
-                          {asset.assetCode}
-                        </td>
-                        <td className="px-6 py-4 text-sm text-gray-900">
-                          {asset.assetName}
-                        </td>
-                        <td className="hidden md:table-cell px-6 py-4 whitespace-nowrap text-sm text-gray-600">
-                          {asset.area}
-                        </td>
-                        <td className="hidden lg:table-cell px-6 py-4 whitespace-nowrap text-sm text-gray-600">
-                          {asset.departmentName || asset.departmentCode}
-                        </td>
-                        <td className="px-6 py-4 whitespace-nowrap">
-                          <span
-                            className={`inline-flex px-3 py-1 rounded-full text-xs font-semibold ${
-                              asset.checked
-                                ? "bg-green-100 text-green-800"
-                                : "bg-yellow-100 text-yellow-800"
-                            }`}
-                          >
-                            {asset.checked ? "Đã kiểm kê" : "Chưa kiểm kê"}
-                          </span>
-                        </td>
+                        <th className="px-6 py-3 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
+                          Tên tài sản
+                        </th>
+                        <th className="hidden md:table-cell px-6 py-3 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
+                          Khu vực
+                        </th>
+                        <th className="hidden lg:table-cell px-6 py-3 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
+                          Bộ phận
+                        </th>
+                        <th className="px-6 py-3 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
+                          Trạng thái
+                        </th>
                         {canCheck && (
-                          <td className="px-6 py-4 whitespace-nowrap">
-                            <button
-                              onClick={() =>
-                                handleCheck(asset._id, asset.checked)
-                              }
-                              className={`px-4 py-2 rounded-lg text-sm font-semibold transition-colors ${
-                                asset.checked
-                                  ? "bg-orange-500 text-white hover:bg-orange-600"
-                                  : "bg-indigo-600 text-white hover:bg-indigo-700"
-                              }`}
-                            >
-                              {asset.checked ? "Bỏ kiểm" : "Kiểm kê"}
-                            </button>
-                          </td>
+                          <th className="px-6 py-3 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
+                            Thao tác
+                          </th>
                         )}
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody className="bg-white divide-y divide-gray-200">
+                      {assets.map((asset) => (
+                        <tr
+                          key={asset._id}
+                          className={
+                            asset.checked ? "bg-green-50" : "hover:bg-gray-50"
+                          }
+                        >
+                          <td className="px-6 py-4 whitespace-nowrap text-sm font-mono font-semibold text-indigo-600">
+                            {asset.assetCode}
+                          </td>
+                          <td className="px-6 py-4 text-sm text-gray-900">
+                            {asset.assetName}
+                          </td>
+                          <td className="hidden md:table-cell px-6 py-4 whitespace-nowrap text-sm text-gray-600">
+                            {asset.area}
+                          </td>
+                          <td className="hidden lg:table-cell px-6 py-4 whitespace-nowrap text-sm text-gray-600">
+                            {asset.departmentName || asset.departmentCode}
+                          </td>
+                          <td className="px-6 py-4 whitespace-nowrap">
+                            <span
+                              className={`inline-flex px-3 py-1 rounded-full text-xs font-semibold ${
+                                asset.checked
+                                  ? "bg-green-100 text-green-800"
+                                  : "bg-yellow-100 text-yellow-800"
+                              }`}
+                            >
+                              {asset.checked ? "Đã kiểm kê" : "Chưa kiểm kê"}
+                            </span>
+                          </td>
+                          {canCheck && (
+                            <td className="px-6 py-4 whitespace-nowrap">
+                              <button
+                                onClick={() =>
+                                  handleCheck(asset._id, asset.checked)
+                                }
+                                className={`px-4 py-2 rounded-lg text-sm font-semibold transition-colors ${
+                                  asset.checked
+                                    ? "bg-orange-500 text-white hover:bg-orange-600"
+                                    : "bg-indigo-600 text-white hover:bg-indigo-700"
+                                }`}
+                              >
+                                {asset.checked ? "Bỏ kiểm" : "Kiểm kê"}
+                              </button>
+                            </td>
+                          )}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
-            </div>
-          )}
+            )}
 
-          {/* Pagination Controls */}
-          {!loading && assets.length > 0 && totalPages > 1 && (
-            <div className="mt-6 flex items-center justify-between border-t border-gray-200 pt-4">
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() => {
-                    if (currentPage > 1) {
-                      setCurrentPage(currentPage - 1);
-                    }
-                  }}
-                  disabled={currentPage === 1}
-                  className={`px-4 py-2 rounded-lg text-sm font-semibold transition-colors ${
-                    currentPage === 1
-                      ? "bg-gray-100 text-gray-400 cursor-not-allowed"
-                      : "bg-indigo-600 text-white hover:bg-indigo-700"
-                  }`}
-                >
-                  ← Trước
-                </button>
-                <span className="px-4 py-2 bg-gray-100 rounded-lg text-sm font-semibold text-gray-700">
-                  {currentPage} / {totalPages}
-                </span>
-                <button
-                  onClick={() => {
-                    if (currentPage < totalPages) {
-                      setCurrentPage(currentPage + 1);
-                    }
-                  }}
-                  disabled={currentPage === totalPages}
-                  className={`px-4 py-2 rounded-lg text-sm font-semibold transition-colors ${
-                    currentPage === totalPages
-                      ? "bg-gray-100 text-gray-400 cursor-not-allowed"
-                      : "bg-indigo-600 text-white hover:bg-indigo-700"
-                  }`}
-                >
-                  Sau →
-                </button>
+            {/* Pagination Controls */}
+            {!loading && assets.length > 0 && totalPages > 1 && (
+              <div className="mt-6 flex items-center justify-between border-t border-gray-200 pt-4">
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => {
+                      if (currentPage > 1) {
+                        setCurrentPage(currentPage - 1);
+                      }
+                    }}
+                    disabled={currentPage === 1}
+                    className={`px-4 py-2 rounded-lg text-sm font-semibold transition-colors ${
+                      currentPage === 1
+                        ? "bg-gray-100 text-gray-400 cursor-not-allowed"
+                        : "bg-indigo-600 text-white hover:bg-indigo-700"
+                    }`}
+                  >
+                    ← Trước
+                  </button>
+                  <span className="px-4 py-2 bg-gray-100 rounded-lg text-sm font-semibold text-gray-700">
+                    {currentPage} / {totalPages}
+                  </span>
+                  <button
+                    onClick={() => {
+                      if (currentPage < totalPages) {
+                        setCurrentPage(currentPage + 1);
+                      }
+                    }}
+                    disabled={currentPage === totalPages}
+                    className={`px-4 py-2 rounded-lg text-sm font-semibold transition-colors ${
+                      currentPage === totalPages
+                        ? "bg-gray-100 text-gray-400 cursor-not-allowed"
+                        : "bg-indigo-600 text-white hover:bg-indigo-700"
+                    }`}
+                  >
+                    Sau →
+                  </button>
+                </div>
+                <div className="text-sm text-gray-600">
+                  Hiển thị {(currentPage - 1) * pageSize + 1} -{" "}
+                  {Math.min(currentPage * pageSize, totalAssets)} trong tổng số{" "}
+                  {totalAssets} tài sản
+                </div>
               </div>
-              <div className="text-sm text-gray-600">
-                Hiển thị {((currentPage - 1) * pageSize) + 1} - {Math.min(currentPage * pageSize, totalAssets)} trong tổng số {totalAssets} tài sản
+            )}
+          </div>
+        )}
+
+        {/* Extra Scanned Section */}
+        {viewMode === "extra" && (
+          <div className="bg-white rounded-xl shadow-sm p-6 sm:p-8">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
+              <h2 className="text-xl sm:text-2xl font-bold text-gray-900">
+                Tài sản quét thừa (EPC không thuộc phiếu)
+              </h2>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  onClick={handleExportExtra}
+                  disabled={extraExporting}
+                  className="px-4 py-2 bg-green-500 text-white rounded-lg text-sm font-semibold hover:bg-green-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  {extraExporting ? "Đang xuất..." : "Xuất Excel quét thừa"}
+                </button>
+                {/* <button
+                onClick={handleDeleteAllExtra}
+                className="px-4 py-2 bg-red-500 text-white rounded-lg text-sm font-semibold hover:bg-red-600 transition-colors"
+              >
+                Xóa tất cả quét thừa
+              </button> */}
               </div>
             </div>
-          )}
-        </div>
+
+            {/* Filters */}
+            <div className="flex flex-col lg:flex-row gap-4 mb-6">
+              <input
+                type="text"
+                placeholder="Tìm kiếm theo mã, tên tài sản hoặc EPC..."
+                value={extraSearch}
+                onChange={(e) => setExtraSearch(e.target.value)}
+                className="flex-1 px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
+              />
+            </div>
+
+            {/* Table */}
+            {extraLoading ? (
+              <div className="flex justify-center py-10">
+                <div className="flex items-center gap-2 text-gray-600">
+                  <svg
+                    className="animate-spin h-5 w-5 text-indigo-600"
+                    xmlns="http://www.w3.org/2000/svg"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                  >
+                    <circle
+                      className="opacity-25"
+                      cx="12"
+                      cy="12"
+                      r="10"
+                      stroke="currentColor"
+                      strokeWidth="4"
+                    ></circle>
+                    <path
+                      className="opacity-75"
+                      fill="currentColor"
+                      d="M4 12a8 8 0 018-8v8z"
+                    ></path>
+                  </svg>
+                  <span>Đang tải danh sách quét thừa...</span>
+                </div>
+              </div>
+            ) : extraScanned.length === 0 ? (
+              <div className="text-center py-10 text-gray-500">
+                Chưa có tài sản quét thừa.
+              </div>
+            ) : (
+              <div className="border border-gray-200 rounded-lg overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="min-w-full divide-y divide-gray-200">
+                    <thead className="bg-gray-50">
+                      <tr>
+                        <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
+                          #
+                        </th>
+                        <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
+                          EPC
+                        </th>
+                        <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
+                          Mã tài sản
+                        </th>
+                        <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
+                          Tên tài sản
+                        </th>
+                        <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
+                          Nhà máy
+                        </th>
+                        <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
+                          Khu vực
+                        </th>
+                        <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
+                          Bộ phận
+                        </th>
+                        <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
+                          Quét bởi
+                        </th>
+                        <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
+                          Thời gian quét
+                        </th>
+                        <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
+                          Thao tác
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="bg-white divide-y divide-gray-200 text-sm">
+                      {extraScanned.map((item, idx) => (
+                        <tr
+                          key={`${item._id}-${idx}`}
+                          className="hover:bg-gray-50"
+                        >
+                          <td className="px-4 py-3 text-gray-700">
+                            {(extraPagination.page - 1) * 50 + idx + 1}
+                          </td>
+                          <td className="px-4 py-3 font-mono text-xs text-gray-700">
+                            {item.epc || "—"}
+                          </td>
+                          <td className="px-4 py-3 text-indigo-600 font-semibold">
+                            {item.assetCode || "—"}
+                          </td>
+                          <td className="px-4 py-3 text-gray-700">
+                            {item.assetName || "—"}
+                          </td>
+                          <td className="px-4 py-3 text-gray-600">
+                            {item.factoryShortName || "—"}
+                          </td>
+                          <td className="px-4 py-3 text-gray-600">
+                            {item.area || "—"}
+                          </td>
+                          <td className="px-4 py-3 text-gray-600">
+                            {item.departmentCode || "—"}
+                          </td>
+                          <td className="px-4 py-3 text-gray-600">
+                            {item.scannedBy || "—"}
+                          </td>
+                          <td className="px-4 py-3 text-gray-600">
+                            {item.scannedAt
+                              ? new Date(item.scannedAt).toLocaleString()
+                              : "—"}
+                          </td>
+                          <td className="px-4 py-3 text-right space-x-2">
+                            <button
+                              onClick={() => handleDeleteExtra(item._id)}
+                              className="text-red-500 hover:text-red-600 font-semibold text-sm"
+                            >
+                              Xóa
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {/* Pagination Controls */}
+            {!extraLoading &&
+              extraScanned.length > 0 &&
+              extraPagination.totalPages > 1 && (
+                <div className="mt-6 flex items-center justify-between border-t border-gray-200 pt-4">
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => {
+                        if (extraPage > 1) setExtraPage(extraPage - 1);
+                      }}
+                      disabled={extraPage === 1}
+                      className={`px-4 py-2 rounded-lg text-sm font-semibold transition-colors ${
+                        extraPage === 1
+                          ? "bg-gray-100 text-gray-400 cursor-not-allowed"
+                          : "bg-indigo-600 text-white hover:bg-indigo-700"
+                      }`}
+                    >
+                      ← Trước
+                    </button>
+                    <span className="px-4 py-2 bg-gray-100 rounded-lg text-sm font-semibold text-gray-700">
+                      {extraPage} / {extraPagination.totalPages}
+                    </span>
+                    <button
+                      onClick={() => {
+                        if (extraPage < extraPagination.totalPages) {
+                          setExtraPage(extraPage + 1);
+                        }
+                      }}
+                      disabled={extraPage === extraPagination.totalPages}
+                      className={`px-4 py-2 rounded-lg text-sm font-semibold transition-colors ${
+                        extraPage === extraPagination.totalPages
+                          ? "bg-gray-100 text-gray-400 cursor-not-allowed"
+                          : "bg-indigo-600 text-white hover:bg-indigo-700"
+                      }`}
+                    >
+                      Sau →
+                    </button>
+                  </div>
+                  <div className="text-sm text-gray-600">
+                    Hiển thị {(extraPagination.page - 1) * 50 + 1} -{" "}
+                    {Math.min(extraPagination.page * 50, extraPagination.total)}{" "}
+                    trong tổng số {extraPagination.total} quét thừa
+                  </div>
+                </div>
+              )}
+          </div>
+        )}
       </div>
     </div>
   );

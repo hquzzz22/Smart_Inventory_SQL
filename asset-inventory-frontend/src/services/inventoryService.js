@@ -93,4 +93,39 @@ export const inventoryService = {
     );
     return response.data;
   },
+
+  // Extra scanned (quét thừa)
+  getExtraScanned: async (sheetId, params) => {
+    const response = await api.get(`/inventory-sheets/${sheetId}/extra-scanned`, {
+      params,
+    });
+    if (response.data?.data && response.data?.pagination) {
+      return {
+        data: response.data.data,
+        pagination: response.data.pagination,
+      };
+    }
+    return {
+      data: Array.isArray(response.data) ? response.data : [],
+      pagination: {
+        page: 1,
+        limit: response.data?.length || 0,
+        total: Array.isArray(response.data) ? response.data.length : 0,
+        totalPages: 1,
+        hasMore: false,
+      },
+    };
+  },
+
+  deleteExtraScanned: async (sheetId, assetId) => {
+    const response = await api.delete(
+      `/inventory-sheets/${sheetId}/extra-scanned/${assetId}`
+    );
+    return response.data;
+  },
+
+  deleteAllExtraScanned: async (sheetId) => {
+    const response = await api.delete(`/inventory-sheets/${sheetId}/extra-scanned`);
+    return response.data;
+  },
 };
