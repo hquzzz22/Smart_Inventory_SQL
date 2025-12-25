@@ -3,8 +3,8 @@ import { useNavigate } from "react-router-dom";
 import { assetService } from "../services/assetService";
 import { useAuth } from "../contexts/AuthContext";
 import AssetFormModal from "../components/AssetFormModal";
-import ImportAssetModal from "../components/ImportAssetModal"; // ✅ MỚI
-import AssetHistoryModal from "../components/AssetHistoryModal"; // ✅ MỚI
+import ImportAssetModal from "../components/ImportAssetModal";
+import AssetHistoryModal from "../components/AssetHistoryModal";
 import AssetLabels from "../components/AssetLabels";
 import * as XLSX from "xlsx";
 import { saveAs } from "file-saver";
@@ -24,14 +24,16 @@ function AssetManagement() {
   const [exporting, setExporting] = useState(false);
   const [pagination, setPagination] = useState(null);
   const [currentPage, setCurrentPage] = useState(1);
-  const [selectedAssetIds, setSelectedAssetIds] = useState([]);
+
+  // ✅ THAY ĐỔI: Lưu cả object tài sản, không chỉ ID
+  const [selectedAssets, setSelectedAssets] = useState([]);
+
   const [printAssets, setPrintAssets] = useState([]);
   const [shouldPrint, setShouldPrint] = useState(false);
 
   const [showModal, setShowModal] = useState(false);
   const [editingAsset, setEditingAsset] = useState(null);
 
-  // ✅ MỚI: State cho Import & History
   const [showImportModal, setShowImportModal] = useState(false);
   const [showHistoryModal, setShowHistoryModal] = useState(false);
   const [historyAsset, setHistoryAsset] = useState(null);
@@ -68,68 +70,56 @@ function AssetManagement() {
     searchTerm,
   ]);
 
-  // Reset selection khi danh sách thay đổi
-  useEffect(() => {
-    setSelectedAssetIds([]);
-  }, [assets]);
+  // ✅ BỎ useEffect reset selection - không cần nữa
+  // useEffect(() => {
+  //   setSelectedAssetIds([]);
+  // }, [assets]);
 
-  // Chuyển đổi canvas QRCode thành image để đảm bảo in đúng
   const convertCanvasToImage = () => {
-    const qrCanvases = document.querySelectorAll('#asset-print-root canvas');
+    const qrCanvases = document.querySelectorAll("#asset-print-root canvas");
     const convertedImages = [];
-    
+
     qrCanvases.forEach((canvas, index) => {
       try {
         if (canvas && canvas.width > 0 && canvas.height > 0) {
-          // Chuyển canvas thành data URL
-          const dataURL = canvas.toDataURL('image/png');
-          
-          // Tạo img element mới
-          const img = document.createElement('img');
+          const dataURL = canvas.toDataURL("image/png");
+          const img = document.createElement("img");
           img.src = dataURL;
-          img.style.width = '16mm';
-          img.style.height = '16mm';
-          img.style.display = 'block';
-          img.className = 'qr-image-print';
-          
-          // Thay thế canvas bằng img
+          img.style.width = "16mm";
+          img.style.height = "16mm";
+          img.style.display = "block";
+          img.className = "qr-image-print";
+
           const parent = canvas.parentElement;
           if (parent) {
             parent.insertBefore(img, canvas);
-            canvas.style.display = 'none';
+            canvas.style.display = "none";
             convertedImages.push({ canvas, img });
           }
         }
       } catch (error) {
-        console.warn('Error converting QR canvas to image:', error);
+        console.warn("Error converting QR canvas to image:", error);
       }
     });
-    
+
     return convertedImages;
   };
 
-  // Khôi phục canvas sau khi in
   const restoreCanvas = (convertedImages) => {
     convertedImages.forEach(({ canvas, img }) => {
       if (canvas && img && img.parentElement) {
-        canvas.style.display = '';
+        canvas.style.display = "";
         img.parentElement.removeChild(img);
       }
     });
   };
 
-  // Thực hiện lệnh in sau khi danh sách tem đã render
   useEffect(() => {
     if (shouldPrint && printAssets.length > 0) {
       const timer = setTimeout(() => {
-        // Chuyển canvas thành image trước khi in
         const convertedImages = convertCanvasToImage();
-        
-        // Chờ một chút để image được render
         setTimeout(() => {
           window.print();
-          
-          // Sau khi in xong, khôi phục lại canvas
           setTimeout(() => {
             restoreCanvas(convertedImages);
           }, 500);
@@ -140,15 +130,15 @@ function AssetManagement() {
     return undefined;
   }, [shouldPrint, printAssets]);
 
-  // Xử lý beforeprint để đảm bảo image được render đúng
   useEffect(() => {
     const handleBeforePrint = () => {
-      // Đảm bảo tất cả image QRCode hiển thị đúng
-      const qrImages = document.querySelectorAll('#asset-print-root .qr-image-print');
+      const qrImages = document.querySelectorAll(
+        "#asset-print-root .qr-image-print"
+      );
       qrImages.forEach((img) => {
-        img.style.display = 'block';
-        img.style.visibility = 'visible';
-        img.style.opacity = '1';
+        img.style.display = "block";
+        img.style.visibility = "visible";
+        img.style.opacity = "1";
       });
     };
 
@@ -156,7 +146,6 @@ function AssetManagement() {
     return () => window.removeEventListener("beforeprint", handleBeforePrint);
   }, []);
 
-  // Reset cờ afterprint
   useEffect(() => {
     const handleAfterPrint = () => setShouldPrint(false);
     window.addEventListener("afterprint", handleAfterPrint);
@@ -220,7 +209,6 @@ function AssetManagement() {
     loadAssets();
   };
 
-  // ✅ MỚI: Xem lịch sử tài sản - chỉ admin
   const handleViewHistory = (asset) => {
     if (!isAdmin) {
       alert("Chỉ quản trị viên mới được phép xem lịch sử thay đổi.");
@@ -230,7 +218,6 @@ function AssetManagement() {
     setShowHistoryModal(true);
   };
 
-  // ✅ MỚI: Import success
   const handleImportSuccess = () => {
     setShowImportModal(false);
     loadAssets();
@@ -244,6 +231,10 @@ function AssetManagement() {
     try {
       await assetService.deleteAsset(id);
       alert("Xóa tài sản thành công!");
+
+      // ✅ Xóa khỏi danh sách đã chọn nếu có
+      setSelectedAssets((prev) => prev.filter((a) => a._id !== id));
+
       loadAssets();
     } catch (err) {
       alert(err.response?.data?.message || "Không thể xóa tài sản!");
@@ -255,27 +246,59 @@ function AssetManagement() {
     setSelectedArea("");
     setSelectedDepartment("");
     setSearchTerm("");
+    // ✅ TÙY CHỌN: Có thể reset selection khi reset filter
+    // setSelectedAssets([]);
   };
 
-  // ===== In tem tài sản =====
+  // ✅ HÀM MỚI: Xóa toàn bộ selection
+  const handleClearSelection = () => {
+    setSelectedAssets([]);
+  };
+
+  // ✅ THAY ĐỔI: Toggle tất cả trên trang hiện tại
   const handleToggleSelectAll = (checked) => {
     if (checked) {
-      setSelectedAssetIds(assets.map((a) => a._id));
+      // Thêm tất cả tài sản ở trang hiện tại vào danh sách
+      const newAssets = assets.filter(
+        (asset) => !selectedAssets.some((s) => s._id === asset._id)
+      );
+      setSelectedAssets((prev) => [...prev, ...newAssets]);
     } else {
-      setSelectedAssetIds([]);
+      // Bỏ chọn tất cả tài sản ở trang hiện tại
+      const currentIds = assets.map((a) => a._id);
+      setSelectedAssets((prev) =>
+        prev.filter((s) => !currentIds.includes(s._id))
+      );
     }
   };
 
-  const handleToggleSelect = (id, checked) => {
+  // ✅ THAY ĐỔI: Toggle từng tài sản
+  const handleToggleSelect = (asset, checked) => {
     if (checked) {
-      setSelectedAssetIds((prev) => [...new Set([...prev, id])]);
+      // Thêm tài sản vào danh sách
+      setSelectedAssets((prev) => {
+        // Kiểm tra đã có chưa
+        if (prev.some((s) => s._id === asset._id)) return prev;
+        return [...prev, asset];
+      });
     } else {
-      setSelectedAssetIds((prev) => prev.filter((x) => x !== id));
+      // Xóa tài sản khỏi danh sách
+      setSelectedAssets((prev) => prev.filter((s) => s._id !== asset._id));
     }
+  };
+
+  // ✅ THAY ĐỔI: Kiểm tra tài sản có được chọn không
+  const isAssetSelected = (assetId) => {
+    return selectedAssets.some((s) => s._id === assetId);
+  };
+
+  // ✅ THAY ĐỔI: Kiểm tra tất cả trang hiện tại có được chọn không
+  const isAllCurrentPageSelected = () => {
+    if (assets.length === 0) return false;
+    return assets.every((asset) => isAssetSelected(asset._id));
   };
 
   const handlePrintAssets = (list) => {
-    // Chỉ admin mới được in tem
     if (!isAdmin) {
       alert("Chỉ quản trị viên mới được phép in tem.");
       return;
@@ -288,9 +311,9 @@ function AssetManagement() {
     setShouldPrint(true);
   };
 
+  // ✅ THAY ĐỔI: In các tài sản đã chọn
   const handlePrintSelected = () => {
-    const list = assets.filter((a) => selectedAssetIds.includes(a._id));
-    handlePrintAssets(list);
+    handlePrintAssets(selectedAssets);
   };
 
   const handlePrintSingle = (asset) => {
@@ -424,7 +447,6 @@ function AssetManagement() {
               ← Quay lại
             </button>
 
-            {/* ✅ MỚI: Nút Import Excel */}
             {isAdmin && (
               <button
                 onClick={() => setShowImportModal(true)}
@@ -447,11 +469,11 @@ function AssetManagement() {
               </button>
             )}
 
-            {/* In tem đã chọn - chỉ admin */}
+            {/* ✅ THAY ĐỔI: Hiển thị số lượng từ selectedAssets */}
             {isAdmin && (
               <button
                 onClick={handlePrintSelected}
-                disabled={selectedAssetIds.length === 0}
+                disabled={selectedAssets.length === 0}
                 className="px-6 py-3 bg-gradient-to-r from-slate-600 to-slate-700 text-white rounded-lg text-sm font-semibold hover:from-slate-700 hover:to-slate-800 transform hover:-translate-y-0.5 transition-all shadow-lg disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
               >
                 <svg
@@ -467,11 +489,10 @@ function AssetManagement() {
                     d="M12 8v8m4-4H8m13 0a9 9 0 11-18 0 9 9 0 0118 0z"
                   />
                 </svg>
-                In tem đã chọn ({selectedAssetIds.length})
+                In tem đã chọn ({selectedAssets.length})
               </button>
             )}
 
-            {/* Xuất Excel */}
             <button
               onClick={handleExportExcel}
               disabled={exporting || loading}
@@ -521,7 +542,6 @@ function AssetManagement() {
               )}
             </button>
 
-            {/* Thêm tài sản */}
             {isAdmin && (
               <button
                 onClick={() => handleOpenModal()}
@@ -533,7 +553,37 @@ function AssetManagement() {
           </div>
         </div>
 
-        {/* Filters - giữ nguyên như cũ */}
+        {/* ✅ MỚI: Hiển thị thông báo số lượng đã chọn */}
+        {selectedAssets.length > 0 && (
+          <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 mb-4 flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <svg
+                className="w-5 h-5 text-blue-600"
+                fill="none"
+                stroke="currentColor"
+                viewBox="0 0 24 24"
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth={2}
+                  d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"
+                />
+              </svg>
+              <span className="text-blue-800 font-medium">
+                Đã chọn {selectedAssets.length} tài sản để in tem
+              </span>
+            </div>
+            <button
+              onClick={handleClearSelection}
+              className="px-4 py-2 bg-white border border-blue-300 text-blue-700 rounded-lg hover:bg-blue-50 font-medium text-sm transition"
+            >
+              Xóa tất cả
+            </button>
+          </div>
+        )}
+
+        {/* Filters */}
         <div className="bg-white rounded-xl shadow-sm p-4 sm:p-6 mb-6">
           <div className="flex justify-between items-center mb-4">
             <h3 className="text-lg font-semibold text-gray-800">
@@ -555,7 +605,6 @@ function AssetManagement() {
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {/* ... các select filter giữ nguyên ... */}
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-2">
                 Nhà máy
@@ -672,10 +721,7 @@ function AssetManagement() {
                       <th className="px-4 py-3 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
                         <input
                           type="checkbox"
-                          checked={
-                            assets.length > 0 &&
-                            selectedAssetIds.length === assets.length
-                          }
+                          checked={isAllCurrentPageSelected()}
                           onChange={(e) =>
                             handleToggleSelectAll(e.target.checked)
                           }
@@ -710,9 +756,9 @@ function AssetManagement() {
                         <td className="px-4 py-4 whitespace-nowrap">
                           <input
                             type="checkbox"
-                            checked={selectedAssetIds.includes(asset._id)}
+                            checked={isAssetSelected(asset._id)}
                             onChange={(e) =>
-                              handleToggleSelect(asset._id, e.target.checked)
+                              handleToggleSelect(asset, e.target.checked)
                             }
                           />
                         </td>
@@ -732,7 +778,6 @@ function AssetManagement() {
                           {asset.departmentCode || "-"}
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap text-sm space-x-3">
-                          {/* ✅ MỚI: Nút xem lịch sử - chỉ admin */}
                           {isAdmin && (
                             <button
                               onClick={() => handleViewHistory(asset)}
@@ -743,7 +788,6 @@ function AssetManagement() {
                             </button>
                           )}
 
-                          {/* In tem - chỉ admin */}
                           {isAdmin && (
                             <button
                               onClick={() => handlePrintSingle(asset)}
@@ -826,7 +870,6 @@ function AssetManagement() {
         />
       )}
 
-      {/* ✅ MỚI: Import Modal */}
       {showImportModal && (
         <ImportAssetModal
           onClose={() => setShowImportModal(false)}
@@ -834,7 +877,6 @@ function AssetManagement() {
         />
       )}
 
-      {/* ✅ MỚI: History Modal */}
       {showHistoryModal && historyAsset && (
         <AssetHistoryModal
           asset={historyAsset}
@@ -845,7 +887,7 @@ function AssetManagement() {
         />
       )}
 
-      {/* Khu vực in tem (ẩn trên màn hình, chỉ dùng khi in) */}
+      {/* Khu vực in tem */}
       <AssetLabels ref={printRef} assets={printAssets} />
     </div>
   );

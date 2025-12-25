@@ -103,9 +103,7 @@ exports.createSheet = async (req, res) => {
     }
 
     if (!factoryShortName || !factoryShortName.trim()) {
-      return res
-        .status(400)
-        .json({ message: "factoryShortName là bắt buộc" });
+      return res.status(400).json({ message: "factoryShortName là bắt buộc" });
     }
 
     // Chuẩn hóa areas & departments về dạng mảng
@@ -133,7 +131,11 @@ exports.createSheet = async (req, res) => {
     let processedAssignments = [];
     if (assignments && Array.isArray(assignments) && assignments.length > 0) {
       for (const assignment of assignments) {
-        const { userId, areas: assignedAreas, departments: assignedDepartments } = assignment;
+        const {
+          userId,
+          areas: assignedAreas,
+          departments: assignedDepartments,
+        } = assignment;
 
         if (!userId || !mongoose.isValidObjectId(userId)) {
           return res.status(400).json({
@@ -158,7 +160,9 @@ exports.createSheet = async (req, res) => {
             .map((a) => (a || "").trim())
             .filter((a) => a !== "");
         } else if (assignedAreas) {
-          normalizedAreas = [assignedAreas.toString().trim()].filter((a) => a !== "");
+          normalizedAreas = [assignedAreas.toString().trim()].filter(
+            (a) => a !== ""
+          );
         }
 
         if (assignedDepartments && Array.isArray(assignedDepartments)) {
@@ -166,11 +170,16 @@ exports.createSheet = async (req, res) => {
             .map((d) => (d || "").trim())
             .filter((d) => d !== "");
         } else if (assignedDepartments) {
-          normalizedDepartments = [assignedDepartments.toString().trim()].filter((d) => d !== "");
+          normalizedDepartments = [
+            assignedDepartments.toString().trim(),
+          ].filter((d) => d !== "");
         }
 
         // Phải có ít nhất 1 khu vực hoặc 1 bộ phận được phân công
-        if (normalizedAreas.length === 0 && normalizedDepartments.length === 0) {
+        if (
+          normalizedAreas.length === 0 &&
+          normalizedDepartments.length === 0
+        ) {
           return res.status(400).json({
             message: `Assignment cho user ${user.username} phải có ít nhất 1 khu vực hoặc 1 bộ phận`,
           });
@@ -178,7 +187,9 @@ exports.createSheet = async (req, res) => {
 
         // Kiểm tra areas/departments được phân công có thuộc phiếu không
         const validAreas = normalizedAreas.filter((a) => areas.includes(a));
-        const validDepartments = normalizedDepartments.filter((d) => departments.includes(d));
+        const validDepartments = normalizedDepartments.filter((d) =>
+          departments.includes(d)
+        );
 
         if (validAreas.length === 0 && validDepartments.length === 0) {
           return res.status(400).json({
@@ -205,7 +216,7 @@ exports.createSheet = async (req, res) => {
       const alreadyAssigned = processedAssignments.some(
         (assignment) => assignment.userId.toString() === checkerId
       );
-      
+
       if (!alreadyAssigned) {
         // Thêm checker vào assignments với toàn bộ areas và departments của phiếu
         processedAssignments.push({
@@ -282,7 +293,7 @@ exports.getSheets = async (req, res) => {
     if (req.user && req.user.role !== "admin") {
       const userId = req.user.id;
       const userIdObjectId = new mongoose.Types.ObjectId(userId);
-      
+
       // Chỉ hiển thị phiếu được phân công (có trong assignments)
       query["assignments.userId"] = userIdObjectId;
     }
@@ -314,10 +325,11 @@ exports.getSheetById = async (req, res) => {
     // Khi bỏ phân công, checker sẽ không xem được phiếu đó nữa, dù họ có tạo nó hay không
     if (req.user && req.user.role !== "admin") {
       const userId = req.user.id;
-      const isAssigned = sheet.assignments?.some(
-        (assignment) => assignment.userId.toString() === userId
-      ) || false;
-      
+      const isAssigned =
+        sheet.assignments?.some(
+          (assignment) => assignment.userId.toString() === userId
+        ) || false;
+
       if (!isAssigned) {
         return res.status(403).json({
           message: "Bạn không có quyền xem phiếu kiểm kê này",
@@ -880,18 +892,63 @@ exports.unlockSheet = async (req, res) => {
  * Xóa mềm phiếu + xóa luôn dữ liệu kiểm kê của phiếu
  */
 // ✅ CẬP NHẬT: Xóa phiếu + ghi audit log
+//hàm này là hàm ko xóa hẳn
+// exports.deleteSheet = async (req, res) => {
+//   try {
+//     const { id } = req.params;
+
+//     const sheet = await InventorySheet.findById(id);
+//     if (!sheet || sheet.isDeleted) {
+//       return res.status(404).json({ message: "Không tìm thấy phiếu" });
+//     }
+
+//     const oldSheet = sheet.toObject();
+//     sheet.isDeleted = true;
+//     await sheet.save();
+
+//     await InventoryCheck.deleteMany({ sheetId: sheet._id });
+
+//     await AuditLog.create({
+//       entityType: "inventorySheet",
+//       entityId: sheet._id,
+//       action: "delete",
+//       performedBy: req.user?.username || "system",
+//       performedByName: req.user?.fullName,
+//       changes: {
+//         old: oldSheet,
+//       },
+//       metadata: {
+//         source: "web",
+//         sheetCode: sheet.sheetCode,
+//         sheetName: sheet.name,
+//         ipAddress: req.ip,
+//         userAgent: req.get("user-agent"),
+//       },
+//     });
+
+//     res.json({ message: "Đã xóa phiếu (mềm)" });
+//   } catch (err) {
+//     console.error("deleteSheet error:", err);
+//     res.status(500).json({ message: "Server error" });
+//   }
+// };
+
+// hàm này là hàm xóa hẳn
+
 exports.deleteSheet = async (req, res) => {
   try {
     const { id } = req.params;
 
     const sheet = await InventorySheet.findById(id);
-    if (!sheet || sheet.isDeleted) {
+    if (!sheet) {
+      // ← Bỏ điều kiện sheet.isDeleted
       return res.status(404).json({ message: "Không tìm thấy phiếu" });
     }
 
     const oldSheet = sheet.toObject();
-    sheet.isDeleted = true;
-    await sheet.save();
+
+    // ✅ XÓA THẬT KHỎI DATABASE
+    await InventorySheet.deleteOne({ _id: sheet._id });
 
     await InventoryCheck.deleteMany({ sheetId: sheet._id });
 
@@ -914,7 +971,7 @@ exports.deleteSheet = async (req, res) => {
       },
     });
 
-    res.json({ message: "Đã xóa phiếu (mềm)" });
+    res.json({ message: "Đã xóa phiếu khỏi database" });
   } catch (err) {
     console.error("deleteSheet error:", err);
     res.status(500).json({ message: "Server error" });
@@ -1211,9 +1268,7 @@ exports.updateAssignments = async (req, res) => {
 
     // Validate assignments
     if (!Array.isArray(assignments)) {
-      return res
-        .status(400)
-        .json({ message: "assignments phải là một mảng" });
+      return res.status(400).json({ message: "assignments phải là một mảng" });
     }
 
     // Xử lý assignments tương tự như createSheet
@@ -1232,9 +1287,7 @@ exports.updateAssignments = async (req, res) => {
           ? new mongoose.Types.ObjectId(assignment.userId)
           : null;
         if (!userIdObj) {
-          console.warn(
-            `Invalid userId in assignment: ${assignment.userId}`
-          );
+          console.warn(`Invalid userId in assignment: ${assignment.userId}`);
           continue;
         }
       } catch (err) {
@@ -1282,10 +1335,13 @@ exports.updateAssignments = async (req, res) => {
 
     // Cập nhật assignments
     sheet.assignments = processedAssignments;
-    
+
     try {
       await sheet.save();
-      console.log("Sheet saved successfully with assignments:", processedAssignments.length);
+      console.log(
+        "Sheet saved successfully with assignments:",
+        processedAssignments.length
+      );
     } catch (saveError) {
       console.error("Error saving sheet:", saveError);
       // Nếu lỗi validation, trả về thông báo chi tiết hơn
