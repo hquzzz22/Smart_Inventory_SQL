@@ -60,14 +60,6 @@
         "source": "C:\\Users\\ys017459\\.gradle\\daemon\\9.0-milestone-1\\com.assetinventory.app-main-52:\\layout\\item_sheet_asset.xml"
     },
     {
-        "merged": "com.assetinventory.app-merged_res-50:/layout_activity_main.xml.flat",
-        "source": "com.assetinventory.app-main-52:/layout/activity_main.xml"
-    },
-    {
-        "merged": "com.assetinventory.app-merged_res-50:/layout_dialog_create_sheet.xml.flat",
-        "source": "com.assetinventory.app-main-52:/layout/dialog_create_sheet.xml"
-    },
-    {
         "merged": "C:\\Users\\ys017459\\.gradle\\daemon\\9.0-milestone-1\\com.assetinventory.app-merged_res-50:\\layout_fragment_sheet_detail.xml.flat",
         "source": "C:\\Users\\ys017459\\.gradle\\daemon\\9.0-milestone-1\\com.assetinventory.app-main-52:\\layout\\fragment_sheet_detail.xml"
     },
@@ -78,10 +70,6 @@
     {
         "merged": "com.assetinventory.app-merged_res-50:/layout_item_sheet_asset.xml.flat",
         "source": "com.assetinventory.app-main-52:/layout/item_sheet_asset.xml"
-    },
-    {
-        "merged": "com.assetinventory.app-merged_res-50:/layout_fragment_create_sheet.xml.flat",
-        "source": "com.assetinventory.app-main-52:/layout/fragment_create_sheet.xml"
     },
     {
         "merged": "C:\\Users\\ys017459\\.gradle\\daemon\\9.0-milestone-1\\com.assetinventory.app-merged_res-50:\\mipmap-anydpi-v26_ic_launcher.xml.flat",
@@ -138,10 +126,6 @@
     {
         "merged": "C:\\Users\\ys017459\\.gradle\\daemon\\9.0-milestone-1\\com.assetinventory.app-merged_res-50:\\layout_item_sheet.xml.flat",
         "source": "C:\\Users\\ys017459\\.gradle\\daemon\\9.0-milestone-1\\com.assetinventory.app-main-52:\\layout\\item_sheet.xml"
-    },
-    {
-        "merged": "com.assetinventory.app-merged_res-50:/layout_fragment_sheet_list.xml.flat",
-        "source": "com.assetinventory.app-main-52:/layout/fragment_sheet_list.xml"
     },
     {
         "merged": "com.assetinventory.app-merged_res-50:/drawable_ic_launcher_foreground.xml.flat",

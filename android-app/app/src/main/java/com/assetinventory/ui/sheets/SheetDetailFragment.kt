@@ -53,6 +53,7 @@ class SheetDetailFragment : Fragment() {
     private var isScanning = false
     private var scanningJob: kotlinx.coroutines.Job? = null
     private var triggerReady = false // Chỉ quét khi bóp cò
+    private var isSendingEpc = false // Đang gửi EPC batch
     
     // Cache và job management để tối ưu performance
     private var currentLoadJob: kotlinx.coroutines.Job? = null
@@ -956,6 +957,12 @@ class SheetDetailFragment : Fragment() {
     }
 
     private fun sendEpcBatch() {
+        // Kiểm tra xem có đang gửi không để tránh gửi trùng
+        if (isSendingEpc) {
+            Toast.makeText(requireContext(), "Đang gửi kiểm kê, vui lòng đợi...", Toast.LENGTH_SHORT).show()
+            return
+        }
+        
         val currentSheetId = sheetId ?: run {
             Toast.makeText(requireContext(), "Lỗi: Không có ID phiếu", Toast.LENGTH_SHORT).show()
             return
@@ -980,6 +987,10 @@ class SheetDetailFragment : Fragment() {
             return
         }
 
+        // Đánh dấu đang gửi và disable nút
+        isSendingEpc = true
+        binding.btnSendEpcBatch.isEnabled = false
+        binding.btnSendEpcBatch.text = "Đang gửi..."
         binding.progressBar.visibility = View.VISIBLE
         
         lifecycleScope.launch {
@@ -1082,7 +1093,13 @@ class SheetDetailFragment : Fragment() {
                 binding.btnStartScan.isEnabled = true
                 binding.btnStopScan.isEnabled = false
             } finally {
+                // Đánh dấu đã hoàn thành gửi
+                isSendingEpc = false
                 binding.progressBar.visibility = View.GONE
+                
+                // Khôi phục nút "Gửi kiểm kê"
+                binding.btnSendEpcBatch.isEnabled = true
+                binding.btnSendEpcBatch.text = "Gửi kiểm kê"
                 
                 // Đảm bảo UI luôn được khôi phục trong finally
                 if (!isScanning) {
