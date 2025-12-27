@@ -2,14 +2,15 @@ package com.assetinventory.ui.sheets
 
 import android.view.LayoutInflater
 import android.view.ViewGroup
+import androidx.recyclerview.widget.DiffUtil
+import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import com.assetinventory.data.models.SheetAsset
 import com.assetinventory.databinding.ItemSheetAssetBinding
 
 class SheetAssetAdapter(
-    private val assets: List<SheetAsset>,
     private val onItemClick: (SheetAsset) -> Unit
-) : RecyclerView.Adapter<SheetAssetAdapter.SheetAssetViewHolder>() {
+) : ListAdapter<SheetAsset, SheetAssetAdapter.SheetAssetViewHolder>(SheetAssetDiffCallback()) {
     
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): SheetAssetViewHolder {
         val binding = ItemSheetAssetBinding.inflate(
@@ -21,10 +22,13 @@ class SheetAssetAdapter(
     }
     
     override fun onBindViewHolder(holder: SheetAssetViewHolder, position: Int) {
-        holder.bind(assets[position])
+        holder.bind(getItem(position))
     }
     
-    override fun getItemCount() = assets.size
+    // Helper method để tương thích với code cũ
+    fun updateList(newList: List<SheetAsset>) {
+        submitList(newList)
+    }
     
     inner class SheetAssetViewHolder(
         private val binding: ItemSheetAssetBinding
@@ -60,6 +64,20 @@ class SheetAssetAdapter(
                     }
                 )
             }
+        }
+    }
+    
+    /**
+     * DiffUtil callback để tối ưu RecyclerView updates
+     * Chỉ update những item thay đổi thay vì reload toàn bộ
+     */
+    private class SheetAssetDiffCallback : DiffUtil.ItemCallback<SheetAsset>() {
+        override fun areItemsTheSame(oldItem: SheetAsset, newItem: SheetAsset): Boolean {
+            return oldItem._id == newItem._id
+        }
+        
+        override fun areContentsTheSame(oldItem: SheetAsset, newItem: SheetAsset): Boolean {
+            return oldItem == newItem
         }
     }
 }

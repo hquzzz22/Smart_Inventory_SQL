@@ -19,6 +19,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.assetinventory.R
 import com.assetinventory.data.api.RetrofitClient
+import retrofit2.HttpException
 import com.assetinventory.data.models.InventorySheet
 import com.assetinventory.data.models.ExtraScanned
 import com.assetinventory.data.models.SheetAsset
@@ -147,6 +148,7 @@ class SheetDetailFragment : Fragment() {
         }
         
         // Ẩn keyboard khi EditText mất focus
+        // Lưu listener để có thể remove sau
         binding.etSearch.setOnFocusChangeListener { view, hasFocus ->
             if (!hasFocus) {
                 hideKeyboard(view)
@@ -162,7 +164,7 @@ class SheetDetailFragment : Fragment() {
     }
     
     private fun setupRecyclerView() {
-        assetAdapter = SheetAssetAdapter(assets) { asset ->
+        assetAdapter = SheetAssetAdapter { asset ->
             toggleCheck(asset)
         }
 
@@ -200,26 +202,57 @@ class SheetDetailFragment : Fragment() {
             loadSummary()
         }
         
-        // Lắng nghe thay đổi text để tự động tìm kiếm / reset danh sách
+        // Lắng nghe thay đổi text để hiển thị/ẩn nút Clear
         binding.etSearch.addTextChangedListener { text ->
-            // Debounce 500ms để tránh gọi API dồn dập
-            searchJob?.cancel()
-            searchJob = viewLifecycleOwner.lifecycleScope.launch {
-                delay(500)
-
-                dataCache.clear()
-                currentLoadJob?.cancel()
-                currentPage = 1
-                totalPages = 1
-                isLoadingPage = false
-
-                binding.progressBar.visibility = View.VISIBLE
-                if (statusFilter == "extra") {
-                    loadExtraInline()
-                } else {
-                    loadAssets(resetPage = true)
+            val hasText = text?.toString()?.isNotEmpty() == true
+            binding.btnClearSearch.visibility = if (hasText) View.VISIBLE else View.GONE
+            
+            // Nếu xóa hết text, tự động load lại danh sách ban đầu
+            // Chỉ load khi người dùng xóa hết text (không phải khi đang gõ)
+            if (!hasText) {
+                // Sử dụng debounce ngắn để tránh load nhiều lần khi xóa từng ký tự
+                searchJob?.cancel()
+                searchJob = viewLifecycleOwner.lifecycleScope.launch {
+                    try {
+                        delay(300) // Debounce ngắn khi xóa text
+                        if (isAdded && _binding != null && isActive) {
+                            // Kiểm tra lại xem text có thực sự rỗng không
+                            if (_binding?.etSearch?.text?.toString()?.trim()?.isEmpty() == true) {
+                                performSearch("")
+                            }
+                        }
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    }
                 }
             }
+        }
+        
+        // Xử lý khi nhấn Enter trên keyboard
+        binding.etSearch.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_SEARCH) {
+                binding.etSearch.clearFocus()
+                hideKeyboard()
+                performSearch(binding.etSearch.text.toString().trim())
+                true
+            } else {
+                false
+            }
+        }
+        
+        // Nút tìm kiếm
+        binding.btnSearch.setOnClickListener {
+            binding.etSearch.clearFocus()
+            hideKeyboard()
+            performSearch(binding.etSearch.text.toString().trim())
+        }
+        
+        // Nút xóa tìm kiếm
+        binding.btnClearSearch.setOnClickListener {
+            binding.etSearch.setText("")
+            binding.etSearch.clearFocus()
+            hideKeyboard()
+            performSearch("") // Load lại danh sách ban đầu
         }
 
         // Manual pagination controls
@@ -302,6 +335,54 @@ class SheetDetailFragment : Fragment() {
 
     }
     
+    /**
+     * Thực hiện tìm kiếm với query được cung cấp
+     * Nếu query rỗng, sẽ load lại danh sách ban đầu
+     */
+    private fun performSearch(query: String) {
+        // Cancel job tìm kiếm cũ nếu có
+        searchJob?.cancel()
+        searchJob = null
+        
+        // Chỉ tìm kiếm nếu fragment còn tồn tại
+        if (!isAdded || _binding == null) return
+        
+        searchJob = viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                // Clear cache và reset pagination
+                dataCache.clear()
+                currentLoadJob?.cancel()
+                currentPage = 1
+                totalPages = 1
+                isLoadingPage = false
+                
+                // Kiểm tra lại xem fragment còn tồn tại không
+                if (!isAdded || _binding == null) return@launch
+                
+                // Kiểm tra xem job có bị cancel không
+                if (!isActive) return@launch
+                
+                // Hiển thị progress bar
+                _binding?.progressBar?.visibility = View.VISIBLE
+                
+                // Gọi API tìm kiếm (query có thể rỗng để load lại danh sách ban đầu)
+                if (statusFilter == "extra") {
+                    loadExtraInline()
+                } else {
+                    loadAssets(resetPage = true)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                // Job bị cancel là bình thường, không cần log
+                throw e
+            } catch (e: Exception) {
+                // Log lỗi nếu có
+                android.util.Log.e("SheetDetail", "Error performing search", e)
+            } finally {
+                searchJob = null
+            }
+        }
+    }
+    
     private fun loadSheet() {
         lifecycleScope.launch {
             try {
@@ -357,7 +438,7 @@ class SheetDetailFragment : Fragment() {
                 assets.clear()
                 assets.addAll(cachedData)
                 withContext(Dispatchers.Main) {
-                    assetAdapter.notifyDataSetChanged()
+                    assetAdapter.updateList(assets.toList()) // Sử dụng DiffUtil
                     updateEmptyView(assets.isEmpty())
                     updatePaginationUi()
                 }
@@ -390,16 +471,21 @@ class SheetDetailFragment : Fragment() {
                 // Cache trang hiện tại
                 dataCache[cacheKey] = newData
                 
-                // Update UI trên main thread
+                // Update UI trên main thread với DiffUtil
                 withContext(Dispatchers.Main) {
-                    assetAdapter.notifyDataSetChanged()
+                    assets.clear()
+                    assets.addAll(newData)
+                    assetAdapter.updateList(assets.toList()) // Sử dụng DiffUtil thay vì notifyDataSetChanged
                     updateEmptyView(assets.isEmpty())
                     updatePaginationUi()
                 }
             } else {
                 withContext(Dispatchers.Main) {
                     context?.let {
-                        Toast.makeText(it, "Lỗi tải danh sách tài sản", Toast.LENGTH_SHORT).show()
+                        val errorMsg = RetrofitClient.getErrorMessage(
+                            HttpException(response)
+                        )
+                        Toast.makeText(it, errorMsg, Toast.LENGTH_SHORT).show()
                     }
                 }
             }
@@ -409,7 +495,8 @@ class SheetDetailFragment : Fragment() {
             if (isAdded) {
                 withContext(Dispatchers.Main) {
                     context?.let {
-                        Toast.makeText(it, "Lỗi: ${e.message}", Toast.LENGTH_SHORT).show()
+                        val errorMsg = RetrofitClient.getErrorMessage(e)
+                        Toast.makeText(it, errorMsg, Toast.LENGTH_SHORT).show()
                     }
                 }
             }
@@ -498,7 +585,10 @@ class SheetDetailFragment : Fragment() {
             } else {
                 withContext(Dispatchers.Main) {
                     context?.let {
-                        Toast.makeText(it, "Lỗi tải danh sách quét thừa", Toast.LENGTH_SHORT).show()
+                        val errorMsg = RetrofitClient.getErrorMessage(
+                            HttpException(response)
+                        )
+                        Toast.makeText(it, errorMsg, Toast.LENGTH_SHORT).show()
                     }
                 }
             }
@@ -508,7 +598,8 @@ class SheetDetailFragment : Fragment() {
             if (isAdded) {
                 withContext(Dispatchers.Main) {
                     context?.let {
-                        Toast.makeText(it, "Lỗi: ${e.message}", Toast.LENGTH_SHORT).show()
+                        val errorMsg = RetrofitClient.getErrorMessage(e)
+                        Toast.makeText(it, errorMsg, Toast.LENGTH_SHORT).show()
                     }
                 }
             }
@@ -557,7 +648,8 @@ class SheetDetailFragment : Fragment() {
                             checkedBy = if (newChecked) user?.username else null,
                             checkedAt = if (newChecked) SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).format(Date()) else null
                         )
-                        assetAdapter.notifyItemChanged(index)
+                        // Sử dụng DiffUtil để update hiệu quả hơn
+                        assetAdapter.updateList(assets.toList())
                     }
                     
                     loadSummary()
@@ -685,7 +777,7 @@ class SheetDetailFragment : Fragment() {
                 assets.clear()
                 assets.addAll(cachedData)
                 binding.recyclerViewAssets.adapter = assetAdapter
-                assetAdapter.notifyDataSetChanged()
+                assetAdapter.updateList(assets.toList()) // Sử dụng DiffUtil
                 updatePaginationUi()
                 binding.progressBar.visibility = View.GONE
             } else {
@@ -1029,82 +1121,86 @@ class SheetDetailFragment : Fragment() {
                     val body = response.body()!!
                     android.util.Log.d("SheetDetail", "Batch EPC response: success=${body.success}, failed=${body.failed}, extra=${body.extraScanned}, total=${body.total}")
                     
-                    val message = "Gửi EPC thành công!\n" +
-                            "✓ Thành công: ${body.success}\n" +
-                            "✗ Thất bại: ${body.failed}\n" +
-                            "⚠ Quét thừa: ${body.extraScanned ?: 0}"
-                    
-                    Toast.makeText(requireContext(), message, Toast.LENGTH_LONG).show()
-                    
-                    // Invalidate cache và reload dữ liệu
-                    dataCache.clear()
-                    currentPage = 1
-                    totalPages = 1
-                    isLoadingPage = false
-                    binding.progressBar.visibility = View.VISIBLE
-                    viewLifecycleOwner.lifecycleScope.launch {
-                        if (statusFilter == "extra") {
-                            loadExtraInline()
-                        } else {
-                            loadAssets(resetPage = true)
+                    // Chỉ update UI nếu fragment còn tồn tại
+                    if (isAdded && _binding != null) {
+                        val message = "Gửi EPC thành công!\n" +
+                                "✓ Thành công: ${body.success}\n" +
+                                "✗ Thất bại: ${body.failed}\n" +
+                                "⚠ Quét thừa: ${body.extraScanned ?: 0}"
+                        
+                        Toast.makeText(requireContext(), message, Toast.LENGTH_LONG).show()
+                        
+                        // Invalidate cache và reload dữ liệu
+                        dataCache.clear()
+                        currentPage = 1
+                        totalPages = 1
+                        isLoadingPage = false
+                        _binding?.progressBar?.visibility = View.VISIBLE
+                        viewLifecycleOwner.lifecycleScope.launch {
+                            if (statusFilter == "extra") {
+                                loadExtraInline()
+                            } else {
+                                loadAssets(resetPage = true)
+                            }
+                        }
+                        loadSummary()
+                        loadExtraScanned()
+                        
+                        // Giữ lại danh sách EPC tạm để người dùng chủ động xóa
+                        Toast.makeText(
+                            requireContext(),
+                            "Đã gửi kiểm kê. Danh sách EPC tạm được giữ lại, bạn có thể bấm \"Xóa danh sách\" để dọn.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                        
+                        // Khôi phục UI để có thể quét lại
+                        _binding?.let { b ->
+                            b.btnStartScan.isEnabled = true
+                            b.btnStopScan.isEnabled = false
                         }
                     }
-                    loadSummary()
-                    loadExtraScanned()
-                    
-                    // Giữ lại danh sách EPC tạm để người dùng chủ động xóa
-                    Toast.makeText(
-                        requireContext(),
-                        "Đã gửi kiểm kê. Danh sách EPC tạm được giữ lại, bạn có thể bấm \"Xóa danh sách\" để dọn.",
-                        Toast.LENGTH_LONG
-                    ).show()
-                    
-                    // Khôi phục UI để có thể quét lại
-                    binding.btnStartScan.isEnabled = true
-                    binding.btnStopScan.isEnabled = false
                 } else {
-                    val errorBody = response.errorBody()?.string()
-                    android.util.Log.e("SheetDetail", "Batch EPC failed: code=${response.code()}, body=$errorBody")
-                    
-                    val errorMessage = try {
-                        if (errorBody != null) {
-                            val errorJson = Gson().fromJson(errorBody, Map::class.java)
-                            errorJson["message"]?.toString() ?: "Gửi EPC thất bại (code: ${response.code()})"
-                        } else {
-                            "Gửi EPC thất bại (code: ${response.code()})"
+                    android.util.Log.e("SheetDetail", "Batch EPC failed: code=${response.code()}")
+                    if (isAdded && _binding != null) {
+                        val errorMessage = RetrofitClient.getErrorMessage(HttpException(response))
+                        Toast.makeText(requireContext(), errorMessage, Toast.LENGTH_LONG).show()
+                        
+                        // Khôi phục UI ngay cả khi lỗi để có thể thử lại
+                        _binding?.let { b ->
+                            b.btnStartScan.isEnabled = true
+                            b.btnStopScan.isEnabled = false
                         }
-                    } catch (e: Exception) {
-                        android.util.Log.e("SheetDetail", "Error parsing error body", e)
-                        errorBody ?: "Gửi EPC thất bại (code: ${response.code()})"
                     }
-                    
-                    Toast.makeText(requireContext(), errorMessage, Toast.LENGTH_LONG).show()
-                    
-                    // Khôi phục UI ngay cả khi lỗi để có thể thử lại
-                    binding.btnStartScan.isEnabled = true
-                    binding.btnStopScan.isEnabled = false
                 }
             } catch (e: Exception) {
                 android.util.Log.e("SheetDetail", "Error sending batch EPC", e)
-                e.printStackTrace()
-                Toast.makeText(requireContext(), "Lỗi gửi EPC: ${e.message}\n${e.javaClass.simpleName}", Toast.LENGTH_LONG).show()
-                
-                // Khôi phục UI trong catch để có thể thử lại
-                binding.btnStartScan.isEnabled = true
-                binding.btnStopScan.isEnabled = false
+                if (isAdded && _binding != null) {
+                    val errorMessage = RetrofitClient.getErrorMessage(e)
+                    Toast.makeText(requireContext(), errorMessage, Toast.LENGTH_LONG).show()
+                    
+                    // Khôi phục UI trong catch để có thể thử lại
+                    _binding?.let { b ->
+                        b.btnStartScan.isEnabled = true
+                        b.btnStopScan.isEnabled = false
+                    }
+                }
             } finally {
                 // Đánh dấu đã hoàn thành gửi
                 isSendingEpc = false
-                binding.progressBar.visibility = View.GONE
                 
-                // Khôi phục nút "Gửi kiểm kê"
-                binding.btnSendEpcBatch.isEnabled = true
-                binding.btnSendEpcBatch.text = "Gửi kiểm kê"
-                
-                // Đảm bảo UI luôn được khôi phục trong finally
-                if (!isScanning) {
-                    binding.btnStartScan.isEnabled = true
-                    binding.btnStopScan.isEnabled = false
+                // Chỉ update UI nếu fragment còn tồn tại
+                _binding?.let { b ->
+                    b.progressBar.visibility = View.GONE
+                    
+                    // Khôi phục nút "Gửi kiểm kê"
+                    b.btnSendEpcBatch.isEnabled = true
+                    b.btnSendEpcBatch.text = "Gửi kiểm kê"
+                    
+                    // Đảm bảo UI luôn được khôi phục trong finally
+                    if (!isScanning) {
+                        b.btnStartScan.isEnabled = true
+                        b.btnStopScan.isEnabled = false
+                    }
                 }
             }
         }
@@ -1166,10 +1262,23 @@ class SheetDetailFragment : Fragment() {
 
     override fun onDestroyView() {
         super.onDestroyView()
+        // Dừng tất cả coroutines và cleanup resources
         stopScanning()
         currentLoadJob?.cancel()
         currentLoadJob = null
+        searchJob?.cancel()
+        searchJob = null
+        scanningJob?.cancel()
+        scanningJob = null
         _binding = null
+    }
+    
+    override fun onPause() {
+        super.onPause()
+        // Dừng quét khi fragment bị pause để tiết kiệm pin
+        if (isScanning) {
+            stopScanning()
+        }
     }
 
     private fun hideKeyboard(view: View) {

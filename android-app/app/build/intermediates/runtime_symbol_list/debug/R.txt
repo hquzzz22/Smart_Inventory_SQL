@@ -3242,6 +3242,7 @@ int id bounceStart 0x7f080064
 int id btn_back 0x7f080065
 int id btn_cancel 0x7f080066
 int id btn_clear_epc_list 0x7f080067
+int id btn_clear_search 0x7f08025a
 int id btn_create 0x7f080068
 int id btn_delete 0x7f080069
 int id btn_login 0x7f08006a

@@ -3243,6 +3243,7 @@ id bounceStart
 id btn_back
 id btn_cancel
 id btn_clear_epc_list
+id btn_clear_search
 id btn_create
 id btn_delete
 id btn_login

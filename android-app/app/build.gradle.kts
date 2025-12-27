@@ -7,6 +7,16 @@ android {
     namespace = "com.assetinventory"
     compileSdk = 34
 
+    // ============================================
+    // CẤU HÌNH SERVER URL - THAY ĐỔI Ở ĐÂY
+    // ============================================
+    // Thay đổi URL server tại đây:
+    // - Development: "http://10.0.2.2:8000/api/" (cho Android Emulator)
+    // - Local network: "http://192.168.x.x:8000/api/" (thay x.x bằng IP máy tính)
+    // - Production: "http://160.25.81.65:8000/api/"
+    val baseUrl = "\"http://160.25.81.65:8000/api/\""
+    // ============================================
+
     defaultConfig {
         applicationId = "com.assetinventory"
         minSdk = 24
@@ -15,15 +25,23 @@ android {
         versionName = "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        
+        // BuildConfig fields - BASE_URL được lấy từ biến baseUrl ở trên
+        buildConfigField("String", "BASE_URL", baseUrl)
+        buildConfigField("Boolean", "ENABLE_LOGGING", "false")
     }
 
     buildTypes {
+        debug {
+            buildConfigField("Boolean", "ENABLE_LOGGING", "true")
+        }
         release {
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            buildConfigField("Boolean", "ENABLE_LOGGING", "false")
         }
     }
     
@@ -38,13 +56,12 @@ android {
 
     buildFeatures {
         viewBinding = true
+        buildConfig = true
     }
 }
 
 dependencies {
-    // AutoID UHF SDK
-    implementation(files("libs/autoid-scanner-sdk.jar"))
-    // SDK UHF AutoID (local jar)
+    // AutoID UHF SDK (chỉ thêm một lần)
     implementation(files("libs/autoid-scanner-sdk.jar"))
 
     // Core Android
@@ -82,12 +99,6 @@ dependencies {
     
     // Gson for JSON parsing
     implementation("com.google.code.gson:gson:2.10.1")
-
-    // UHF scanner SDK (AutoID)
-    implementation(files("libs/autoid-scanner-sdk.jar"))
-
-    // SDK AutoID UHF scanner
-    implementation(files("libs/autoid-scanner-sdk.jar"))
     
     // Testing
     testImplementation("junit:junit:4.13.2")

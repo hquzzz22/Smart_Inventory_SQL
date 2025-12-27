@@ -29,10 +29,16 @@ public final class FragmentSheetDetailBinding implements ViewBinding {
   public final MaterialButton btnClearEpcList;
 
   @NonNull
+  public final MaterialButton btnClearSearch;
+
+  @NonNull
   public final MaterialButton btnNext;
 
   @NonNull
   public final MaterialButton btnPrev;
+
+  @NonNull
+  public final MaterialButton btnSearch;
 
   @NonNull
   public final MaterialButton btnSendEpcBatch;
@@ -116,8 +122,9 @@ public final class FragmentSheetDetailBinding implements ViewBinding {
   public final TextView tvUnchecked;
 
   private FragmentSheetDetailBinding(@NonNull CoordinatorLayout rootView,
-      @NonNull MaterialButton btnClearEpcList, @NonNull MaterialButton btnNext,
-      @NonNull MaterialButton btnPrev, @NonNull MaterialButton btnSendEpcBatch,
+      @NonNull MaterialButton btnClearEpcList, @NonNull MaterialButton btnClearSearch,
+      @NonNull MaterialButton btnNext, @NonNull MaterialButton btnPrev,
+      @NonNull MaterialButton btnSearch, @NonNull MaterialButton btnSendEpcBatch,
       @NonNull MaterialButton btnStartScan, @NonNull MaterialButton btnStopScan,
       @NonNull MaterialCardView cardChecked, @NonNull MaterialCardView cardEmpty,
       @NonNull MaterialCardView cardEpcScanning, @NonNull MaterialCardView cardExtraScanned,
@@ -131,8 +138,10 @@ public final class FragmentSheetDetailBinding implements ViewBinding {
       @NonNull TextView tvStatus, @NonNull TextView tvTotalAssets, @NonNull TextView tvUnchecked) {
     this.rootView = rootView;
     this.btnClearEpcList = btnClearEpcList;
+    this.btnClearSearch = btnClearSearch;
     this.btnNext = btnNext;
     this.btnPrev = btnPrev;
+    this.btnSearch = btnSearch;
     this.btnSendEpcBatch = btnSendEpcBatch;
     this.btnStartScan = btnStartScan;
     this.btnStopScan = btnStopScan;
@@ -195,6 +204,12 @@ public final class FragmentSheetDetailBinding implements ViewBinding {
         break missingId;
       }
 
+      id = R.id.btn_clear_search;
+      MaterialButton btnClearSearch = ViewBindings.findChildViewById(rootView, id);
+      if (btnClearSearch == null) {
+        break missingId;
+      }
+
       id = R.id.btn_next;
       MaterialButton btnNext = ViewBindings.findChildViewById(rootView, id);
       if (btnNext == null) {
@@ -204,6 +219,12 @@ public final class FragmentSheetDetailBinding implements ViewBinding {
       id = R.id.btn_prev;
       MaterialButton btnPrev = ViewBindings.findChildViewById(rootView, id);
       if (btnPrev == null) {
+        break missingId;
+      }
+
+      id = R.id.btn_search;
+      MaterialButton btnSearch = ViewBindings.findChildViewById(rootView, id);
+      if (btnSearch == null) {
         break missingId;
       }
 
@@ -369,12 +390,12 @@ public final class FragmentSheetDetailBinding implements ViewBinding {
         break missingId;
       }
 
-      return new FragmentSheetDetailBinding((CoordinatorLayout) rootView, btnClearEpcList, btnNext,
-          btnPrev, btnSendEpcBatch, btnStartScan, btnStopScan, cardChecked, cardEmpty,
-          cardEpcScanning, cardExtraScanned, cardTotal, cardUnchecked, etSearch, paginationBar,
-          progressBar, recyclerViewAssets, swipeRefresh, tvChecked, tvEmpty, tvEpcCount, tvEpcList,
-          tvExtraScanned, tvFactory, tvPageInfo, tvScope, tvSheetCode, tvSheetName, tvStatus,
-          tvTotalAssets, tvUnchecked);
+      return new FragmentSheetDetailBinding((CoordinatorLayout) rootView, btnClearEpcList,
+          btnClearSearch, btnNext, btnPrev, btnSearch, btnSendEpcBatch, btnStartScan, btnStopScan,
+          cardChecked, cardEmpty, cardEpcScanning, cardExtraScanned, cardTotal, cardUnchecked,
+          etSearch, paginationBar, progressBar, recyclerViewAssets, swipeRefresh, tvChecked,
+          tvEmpty, tvEpcCount, tvEpcList, tvExtraScanned, tvFactory, tvPageInfo, tvScope,
+          tvSheetCode, tvSheetName, tvStatus, tvTotalAssets, tvUnchecked);
     }
     String missingId = rootView.getResources().getResourceName(id);
     throw new NullPointerException("Missing required view with ID: ".concat(missingId));
