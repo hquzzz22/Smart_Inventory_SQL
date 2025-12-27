@@ -4,7 +4,6 @@ package com.assetinventory.databinding;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 import androidx.annotation.NonNull;
@@ -16,6 +15,7 @@ import androidx.viewbinding.ViewBinding;
 import androidx.viewbinding.ViewBindings;
 import com.assetinventory.R;
 import com.google.android.material.button.MaterialButton;
+import com.google.android.material.card.MaterialCardView;
 import com.google.android.material.floatingactionbutton.FloatingActionButton;
 import com.google.android.material.textfield.TextInputEditText;
 import java.lang.NullPointerException;
@@ -27,6 +27,15 @@ public final class FragmentAssetListBinding implements ViewBinding {
   private final CoordinatorLayout rootView;
 
   @NonNull
+  public final MaterialButton btnClearSearch;
+
+  @NonNull
+  public final MaterialButton btnNext;
+
+  @NonNull
+  public final MaterialButton btnPrev;
+
+  @NonNull
   public final MaterialButton btnSearch;
 
   @NonNull
@@ -36,13 +45,16 @@ public final class FragmentAssetListBinding implements ViewBinding {
   public final FloatingActionButton fabAddAsset;
 
   @NonNull
+  public final MaterialCardView paginationLayout;
+
+  @NonNull
   public final ProgressBar progressBar;
 
   @NonNull
   public final RecyclerView recyclerViewAssets;
 
   @NonNull
-  public final LinearLayout searchLayout;
+  public final MaterialCardView searchLayout;
 
   @NonNull
   public final SwipeRefreshLayout swipeRefresh;
@@ -50,20 +62,31 @@ public final class FragmentAssetListBinding implements ViewBinding {
   @NonNull
   public final TextView tvEmpty;
 
+  @NonNull
+  public final TextView tvPageInfo;
+
   private FragmentAssetListBinding(@NonNull CoordinatorLayout rootView,
-      @NonNull MaterialButton btnSearch, @NonNull TextInputEditText etSearch,
-      @NonNull FloatingActionButton fabAddAsset, @NonNull ProgressBar progressBar,
-      @NonNull RecyclerView recyclerViewAssets, @NonNull LinearLayout searchLayout,
-      @NonNull SwipeRefreshLayout swipeRefresh, @NonNull TextView tvEmpty) {
+      @NonNull MaterialButton btnClearSearch, @NonNull MaterialButton btnNext,
+      @NonNull MaterialButton btnPrev, @NonNull MaterialButton btnSearch,
+      @NonNull TextInputEditText etSearch, @NonNull FloatingActionButton fabAddAsset,
+      @NonNull MaterialCardView paginationLayout, @NonNull ProgressBar progressBar,
+      @NonNull RecyclerView recyclerViewAssets, @NonNull MaterialCardView searchLayout,
+      @NonNull SwipeRefreshLayout swipeRefresh, @NonNull TextView tvEmpty,
+      @NonNull TextView tvPageInfo) {
     this.rootView = rootView;
+    this.btnClearSearch = btnClearSearch;
+    this.btnNext = btnNext;
+    this.btnPrev = btnPrev;
     this.btnSearch = btnSearch;
     this.etSearch = etSearch;
     this.fabAddAsset = fabAddAsset;
+    this.paginationLayout = paginationLayout;
     this.progressBar = progressBar;
     this.recyclerViewAssets = recyclerViewAssets;
     this.searchLayout = searchLayout;
     this.swipeRefresh = swipeRefresh;
     this.tvEmpty = tvEmpty;
+    this.tvPageInfo = tvPageInfo;
   }
 
   @Override
@@ -93,6 +116,24 @@ public final class FragmentAssetListBinding implements ViewBinding {
     // This is done to optimize the compiled bytecode for size and performance.
     int id;
     missingId: {
+      id = R.id.btn_clear_search;
+      MaterialButton btnClearSearch = ViewBindings.findChildViewById(rootView, id);
+      if (btnClearSearch == null) {
+        break missingId;
+      }
+
+      id = R.id.btn_next;
+      MaterialButton btnNext = ViewBindings.findChildViewById(rootView, id);
+      if (btnNext == null) {
+        break missingId;
+      }
+
+      id = R.id.btn_prev;
+      MaterialButton btnPrev = ViewBindings.findChildViewById(rootView, id);
+      if (btnPrev == null) {
+        break missingId;
+      }
+
       id = R.id.btn_search;
       MaterialButton btnSearch = ViewBindings.findChildViewById(rootView, id);
       if (btnSearch == null) {
@@ -111,6 +152,12 @@ public final class FragmentAssetListBinding implements ViewBinding {
         break missingId;
       }
 
+      id = R.id.pagination_layout;
+      MaterialCardView paginationLayout = ViewBindings.findChildViewById(rootView, id);
+      if (paginationLayout == null) {
+        break missingId;
+      }
+
       id = R.id.progress_bar;
       ProgressBar progressBar = ViewBindings.findChildViewById(rootView, id);
       if (progressBar == null) {
@@ -124,7 +171,7 @@ public final class FragmentAssetListBinding implements ViewBinding {
       }
 
       id = R.id.search_layout;
-      LinearLayout searchLayout = ViewBindings.findChildViewById(rootView, id);
+      MaterialCardView searchLayout = ViewBindings.findChildViewById(rootView, id);
       if (searchLayout == null) {
         break missingId;
       }
@@ -141,8 +188,15 @@ public final class FragmentAssetListBinding implements ViewBinding {
         break missingId;
       }
 
-      return new FragmentAssetListBinding((CoordinatorLayout) rootView, btnSearch, etSearch,
-          fabAddAsset, progressBar, recyclerViewAssets, searchLayout, swipeRefresh, tvEmpty);
+      id = R.id.tv_page_info;
+      TextView tvPageInfo = ViewBindings.findChildViewById(rootView, id);
+      if (tvPageInfo == null) {
+        break missingId;
+      }
+
+      return new FragmentAssetListBinding((CoordinatorLayout) rootView, btnClearSearch, btnNext,
+          btnPrev, btnSearch, etSearch, fabAddAsset, paginationLayout, progressBar,
+          recyclerViewAssets, searchLayout, swipeRefresh, tvEmpty, tvPageInfo);
     }
     String missingId = rootView.getResources().getResourceName(id);
     throw new NullPointerException("Missing required view with ID: ".concat(missingId));

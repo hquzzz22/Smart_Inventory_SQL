@@ -16,6 +16,10 @@
         "source": "C:\\Users\\ys017459\\.gradle\\daemon\\9.0-milestone-1\\com.assetinventory.app-main-52:\\layout\\activity_main.xml"
     },
     {
+        "merged": "com.assetinventory.app-mergeDebugResources-49:/layout/fragment_asset_list.xml",
+        "source": "com.assetinventory.app-main-52:/layout/fragment_asset_list.xml"
+    },
+    {
         "merged": "C:\\Users\\ys017459\\.gradle\\daemon\\9.0-milestone-1\\com.assetinventory.app-mergeDebugResources-49:\\layout\\item_extra_scanned.xml",
         "source": "C:\\Users\\ys017459\\.gradle\\daemon\\9.0-milestone-1\\com.assetinventory.app-main-52:\\layout\\item_extra_scanned.xml"
     },
@@ -30,10 +34,6 @@
     {
         "merged": "C:\\Users\\ys017459\\.gradle\\daemon\\9.0-milestone-1\\com.assetinventory.app-mergeDebugResources-49:\\layout\\fragment_sheet_list.xml",
         "source": "C:\\Users\\ys017459\\.gradle\\daemon\\9.0-milestone-1\\com.assetinventory.app-main-52:\\layout\\fragment_sheet_list.xml"
-    },
-    {
-        "merged": "com.assetinventory.app-mergeDebugResources-49:/layout/fragment_sheet_detail.xml",
-        "source": "com.assetinventory.app-main-52:/layout/fragment_sheet_detail.xml"
     },
     {
         "merged": "C:\\Users\\ys017459\\.gradle\\daemon\\9.0-milestone-1\\com.assetinventory.app-mergeDebugResources-49:\\layout\\activity_login.xml",

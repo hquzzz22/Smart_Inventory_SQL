@@ -79,6 +79,7 @@ id menu_logout
 id nav_assets
 id nav_sheets
 id pagination_bar
+id pagination_layout
 id progress_bar
 id recycler_view_assets
 id recycler_view_extra_scanned

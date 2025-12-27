@@ -10,8 +10,47 @@ const auditLogRoutes = require("./routes/auditLog.routes"); // ✅ MỚI
 
 const app = express();
 
+// Cấu hình CORS - chỉ cho phép frontend và Android app
+const allowedOrigins = [
+  // Frontend React (development)
+  "http://localhost:5173",
+  "http://localhost:3000",
+  "http://localhost:5174",
+  // Frontend React (production) - thay đổi URL này theo domain thực tế của bạn
+  process.env.FRONTEND_URL || "http://localhost:5173",
+  // Android app không cần CORS (native app), nhưng có thể thêm nếu cần
+].filter(Boolean); // Loại bỏ các giá trị null/undefined
+
+const corsOptions = {
+  origin: function (origin, callback) {
+    // Cho phép requests không có origin (như mobile apps, Postman, curl)
+    if (!origin) {
+      return callback(null, true);
+    }
+
+    // Loại bỏ dấu "/" ở cuối nếu có (để đảm bảo matching chính xác)
+    const normalizedOrigin = origin.replace(/\/$/, "");
+
+    // Kiểm tra xem origin có trong whitelist không
+    const isAllowed = allowedOrigins.some((allowed) => {
+      const normalizedAllowed = allowed.replace(/\/$/, "");
+      return normalizedOrigin === normalizedAllowed;
+    });
+
+    if (isAllowed) {
+      callback(null, true);
+    } else {
+      console.warn(`CORS blocked origin: ${origin}`);
+      callback(new Error("Not allowed by CORS"));
+    }
+  },
+  credentials: true, // Cho phép gửi cookies/credentials
+  methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+  allowedHeaders: ["Content-Type", "Authorization"],
+};
+
 // Middleware
-app.use(cors());
+app.use(cors(corsOptions));
 app.use(express.json());
 
 // Route test
