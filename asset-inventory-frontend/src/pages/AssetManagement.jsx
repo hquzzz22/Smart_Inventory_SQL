@@ -174,6 +174,7 @@ function AssetManagement() {
   const loadAssets = async () => {
     try {
       setLoading(true);
+      setAssets([]); // Clear previous assets before fetching new ones
       const params = {
         page: currentPage,
         limit: 50,

@@ -429,7 +429,7 @@ exports.getSheetAssets = async (req, res) => {
                 },
               },
             },
-            { $project: { checked: 1, checkedBy: 1, checkedAt: 1 } },
+            { $project: { checked: 1, checkedBy: 1, checkedAt: 1, note: 1 } },
           ],
           as: "check",
         },
@@ -440,6 +440,7 @@ exports.getSheetAssets = async (req, res) => {
           checked: { $ifNull: ["$check.checked", false] },
           checkedBy: "$check.checkedBy",
           checkedAt: "$check.checkedAt",
+          note: "$check.note",
           departmentName: "$departmentNameZh",
         },
       },
@@ -455,6 +456,7 @@ exports.getSheetAssets = async (req, res) => {
           checked: 1,
           checkedBy: 1,
           checkedAt: 1,
+          note: 1,
         },
       },
     ];
@@ -750,6 +752,7 @@ exports.exportSheetAssets = async (req, res) => {
           check && check.checkedAt
             ? new Date(check.checkedAt).toLocaleString("vi-VN")
             : "",
+        "Nguồn gốc/ghi chú": checked && check && check.note ? check.note : "",
       };
     });
 
@@ -1866,7 +1869,7 @@ exports.getMissingMatches = async (req, res) => {
 exports.confirmMatch = async (req, res) => {
   try {
     const { sheetId } = req.params;
-    const { missingAssetId } = req.body;
+    const { missingAssetId, note } = req.body;
 
     if (
       !mongoose.isValidObjectId(sheetId) ||
@@ -1943,6 +1946,35 @@ exports.confirmMatch = async (req, res) => {
     });
 
     // Tạo/cập nhật InventoryCheck cho phiếu hiện tại
+    // ✅ Ghi chú nguồn gốc: nếu client không truyền note thì tự động lấy danh sách phiếu nguồn (kiểu 1)
+    // NOTE: Phiếu nguồn là các phiếu có ExtraScanned của tài sản này (sheetId != phiếu hiện tại)
+    const extraForNote = await ExtraScanned.find({
+      assetId: asset._id,
+      sheetId: { $ne: sheet._id },
+    })
+      .select("sheetId")
+      .lean();
+
+    const sourceSheetIds = [
+      ...new Set(extraForNote.map((e) => e.sheetId.toString())),
+    ].map((id) => new mongoose.Types.ObjectId(id));
+
+    const sourceSheetsForNote = sourceSheetIds.length
+      ? await InventorySheet.find({ _id: { $in: sourceSheetIds } })
+          .select("sheetCode name")
+          .lean()
+      : [];
+
+    const sourceLabel = sourceSheetsForNote.length
+      ? sourceSheetsForNote
+          .map((s) => `${s.sheetCode}${s.name ? ` (${s.name})` : ""}`)
+          .join(", ")
+      : "(không xác định)";
+
+    const matchNote =
+      (typeof note === "string" && note.trim()) ||
+      `Đối chiếu từ phiếu: ${sourceLabel}`;
+
     const checkDoc = await InventoryCheck.findOneAndUpdate(
       { sheetId, assetId: asset._id },
       {
@@ -1951,6 +1983,7 @@ exports.confirmMatch = async (req, res) => {
         checked: true,
         checkedBy: req.user?.username || "system",
         checkedAt: now,
+        note: matchNote,
       },
       { upsert: true, new: true, setDefaultsOnInsert: true }
     );

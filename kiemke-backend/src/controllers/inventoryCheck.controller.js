@@ -92,6 +92,7 @@ exports.updateCheck = async (req, res) => {
         checked,
         checkedBy: checked ? checkedBy : null,
         checkedAt: checked ? now : null,
+        note: checked ? undefined : null,
       },
       { upsert: true, new: true, setDefaultsOnInsert: true }
     );

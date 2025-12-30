@@ -54,8 +54,10 @@ exports.getAssets = async (req, res) => {
     const skip = (parseInt(page) - 1) * parseInt(limit);
 
     const [assets, total] = await Promise.all([
+      // IMPORTANT: sort by a stable unique field to avoid duplicates across pages
+      // createdAt can be identical for many rows (e.g. imported in bulk), causing page overlap.
       Asset.find(query)
-        .sort({ createdAt: -1 })
+        .sort({ _id: -1 })
         .skip(skip)
         .limit(parseInt(limit))
         .lean(),
@@ -107,7 +109,7 @@ exports.exportAssets = async (req, res) => {
     }
 
     // Lấy TẤT CẢ dữ liệu theo filter (không phân trang)
-    const assets = await Asset.find(query).sort({ createdAt: -1 }).lean();
+    const assets = await Asset.find(query).sort({ _id: -1 }).lean();
 
     res.json({
       assets,
