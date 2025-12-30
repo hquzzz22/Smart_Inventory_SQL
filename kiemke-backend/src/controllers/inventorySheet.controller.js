@@ -950,7 +950,13 @@ exports.deleteSheet = async (req, res) => {
     // ✅ XÓA THẬT KHỎI DATABASE
     await InventorySheet.deleteOne({ _id: sheet._id });
 
+    // ✅ Xóa tất cả InventoryCheck của phiếu
     await InventoryCheck.deleteMany({ sheetId: sheet._id });
+
+    // ✅ Xóa tất cả ExtraScanned của phiếu (quét thừa)
+    const extraScannedResult = await ExtraScanned.deleteMany({
+      sheetId: sheet._id,
+    });
 
     // Ghi audit log
     await AuditLog.create({
@@ -961,6 +967,7 @@ exports.deleteSheet = async (req, res) => {
       performedByName: req.user?.fullName,
       changes: {
         old: oldSheet,
+        deletedExtraScannedCount: extraScannedResult.deletedCount || 0,
       },
       metadata: {
         source: "web",
@@ -971,7 +978,10 @@ exports.deleteSheet = async (req, res) => {
       },
     });
 
-    res.json({ message: "Đã xóa phiếu khỏi database" });
+    res.json({
+      message: "Đã xóa phiếu khỏi database",
+      deletedExtraScannedCount: extraScannedResult.deletedCount || 0,
+    });
   } catch (err) {
     console.error("deleteSheet error:", err);
     res.status(500).json({ message: "Server error" });
@@ -1393,5 +1403,608 @@ exports.updateAssignments = async (req, res) => {
       error: err.message,
       details: process.env.NODE_ENV === "development" ? err.stack : undefined,
     });
+  }
+};
+
+/**
+ * ✅ MỚI: GET /api/inventory-sheets/:sheetId/missing-assets
+ * Trả về danh sách tài sản thuộc phạm vi phiếu nhưng CHƯA được kiểm kê (checked = true)
+ * Dùng nội bộ cho UI đối chiếu tài sản thiếu.
+ */
+exports.getMissingAssets = async (req, res) => {
+  try {
+    const { sheetId } = req.params;
+
+    if (!mongoose.isValidObjectId(sheetId)) {
+      return res.status(400).json({ message: "sheetId không hợp lệ" });
+    }
+
+    const sheet = await InventorySheet.findById(sheetId);
+    if (!sheet || sheet.isDeleted) {
+      return res.status(404).json({ message: "Không tìm thấy phiếu kiểm kê" });
+    }
+
+    // Điều kiện lọc tài sản giống các hàm getSheetAssets / getSheetSummary
+    const assetQuery = { $or: [] };
+
+    if (sheet.areas && sheet.areas.length > 0) {
+      assetQuery.$or.push({ area: { $in: sheet.areas } });
+    }
+    if (sheet.departments && sheet.departments.length > 0) {
+      assetQuery.$or.push({ departmentCode: { $in: sheet.departments } });
+    }
+
+    if (assetQuery.$or.length === 0) {
+      return res.json({
+        missingAssets: [],
+        totalMissing: 0,
+      });
+    }
+
+    // Optional search theo mã / tên / EPC
+    const { search } = req.query;
+    if (search && search.trim()) {
+      const regex = new RegExp(search.trim(), "i");
+      assetQuery.$and = [
+        {
+          $or: [{ assetCode: regex }, { assetName: regex }, { epc: regex }],
+        },
+      ];
+    }
+
+    const assets = await Asset.find(assetQuery).lean();
+    if (assets.length === 0) {
+      return res.json({
+        missingAssets: [],
+        totalMissing: 0,
+      });
+    }
+
+    const assetIds = assets.map((a) => a._id);
+
+    // Tìm những asset đã được kiểm kê (checked = true) trong phiếu này
+    const checks = await InventoryCheck.find({
+      sheetId: sheet._id,
+      assetId: { $in: assetIds },
+      checked: true,
+    })
+      .select("assetId")
+      .lean();
+
+    const checkedSet = new Set(checks.map((c) => c.assetId.toString()));
+
+    const missingAssets = assets.filter(
+      (a) => !checkedSet.has(a._id.toString())
+    );
+
+    res.json({
+      missingAssets: missingAssets.map((a) => ({
+        _id: a._id,
+        assetCode: a.assetCode,
+        assetName: a.assetName,
+        area: a.area,
+        departmentCode: a.departmentCode,
+        departmentName: a.departmentNameZh,
+        epc: a.epc,
+        factoryShortName: a.factoryShortName,
+      })),
+      totalMissing: missingAssets.length,
+    });
+  } catch (err) {
+    console.error("getMissingAssets error:", err);
+    res.status(500).json({ message: "Server error" });
+  }
+};
+
+/**
+ * ✅ MỚI: GET /api/inventory-sheets/:sheetId/missing-matches
+ * Tìm các tài sản thiếu của phiếu này và xem chúng đang xuất hiện như "quét thừa"
+ * ở các phiếu khác (từ collection ExtraScanned).
+ *
+ * - KHÔNG thay đổi dữ liệu, chỉ đọc để hiển thị cho UI.
+ */
+exports.getMissingMatches = async (req, res) => {
+  try {
+    const { sheetId } = req.params;
+    const { search, page, limit } = req.query;
+
+    if (!mongoose.isValidObjectId(sheetId)) {
+      return res.status(400).json({ message: "sheetId không hợp lệ" });
+    }
+
+    const sheet = await InventorySheet.findById(sheetId);
+    if (!sheet || sheet.isDeleted) {
+      return res.status(404).json({ message: "Không tìm thấy phiếu kiểm kê" });
+    }
+
+    // 1. Lấy danh sách tài sản thuộc phạm vi phiếu
+    const assetQuery = { $or: [] };
+
+    if (sheet.areas && sheet.areas.length > 0) {
+      assetQuery.$or.push({ area: { $in: sheet.areas } });
+    }
+    if (sheet.departments && sheet.departments.length > 0) {
+      assetQuery.$or.push({ departmentCode: { $in: sheet.departments } });
+    }
+
+    if (assetQuery.$or.length === 0) {
+      return res.json({
+        matches: [],
+        totalMissing: 0,
+        pagination: {
+          page: 1,
+          limit: 0,
+          total: 0,
+          totalPages: 1,
+        },
+      });
+    }
+
+    if (search && search.trim()) {
+      const regex = new RegExp(search.trim(), "i");
+      assetQuery.$and = [
+        {
+          $or: [{ assetCode: regex }, { assetName: regex }, { epc: regex }],
+        },
+      ];
+    }
+
+    const allAssets = await Asset.find(assetQuery).lean();
+    if (allAssets.length === 0) {
+      return res.json({
+        matches: [],
+        totalMissing: 0,
+        pagination: {
+          page: 1,
+          limit: 0,
+          total: 0,
+          totalPages: 1,
+        },
+      });
+    }
+
+    const assetIds = allAssets.map((a) => a._id);
+
+    // 2. Tìm những asset đã được kiểm kê (checked = true) trong phiếu này
+    const checks = await InventoryCheck.find({
+      sheetId: sheet._id,
+      assetId: { $in: assetIds },
+      checked: true,
+    })
+      .select("assetId")
+      .lean();
+
+    const checkedSet = new Set(checks.map((c) => c.assetId.toString()));
+
+    const missingAssets = allAssets.filter(
+      (a) => !checkedSet.has(a._id.toString())
+    );
+
+    if (missingAssets.length === 0) {
+      return res.json({
+        matches: [],
+        totalMissing: 0,
+        pagination: {
+          page: 1,
+          limit: 0,
+          total: 0,
+          totalPages: 1,
+        },
+      });
+    }
+
+    // Pagination ở cấp "tài sản thiếu"
+    const pageNum = parseInt(page, 10) || 1;
+    const limitNum = parseInt(limit, 10) || 50;
+    const totalMissing = missingAssets.length;
+    const totalPages = Math.max(1, Math.ceil(totalMissing / limitNum));
+    const safePage = Math.min(Math.max(pageNum, 1), totalPages);
+    const start = (safePage - 1) * limitNum;
+    const end = start + limitNum;
+    const pagedMissingAssets = missingAssets.slice(start, end);
+
+    const pagedMissingIds = pagedMissingAssets.map((a) => a._id);
+    const currentSheetId = new mongoose.Types.ObjectId(sheet._id);
+
+    // 3. Tìm các bản ghi quét thừa (ExtraScanned) của các tài sản thiếu này ở CÁC PHIẾU KHÁC
+    // QUAN TRỌNG: Chỉ lấy ExtraScanned từ các phiếu KHÁC phiếu hiện tại
+    // Sử dụng $ne với ObjectId để đảm bảo chính xác
+    const extraRecords = await ExtraScanned.find({
+      assetId: { $in: pagedMissingIds },
+      sheetId: { $ne: currentSheetId },
+    })
+      .lean()
+      .exec();
+
+    // Debug log để kiểm tra - LOG CHI TIẾT
+    const allSheetIdsInExtra = extraRecords.map((e) => e.sheetId.toString());
+    const uniqueSheetIds = [...new Set(allSheetIdsInExtra)];
+    console.log("=== getMissingMatches DEBUG ===");
+    console.log("Current Sheet:", {
+      id: currentSheetId.toString(),
+      code: sheet.sheetCode,
+      name: sheet.name,
+    });
+    console.log("Total ExtraScanned records found:", extraRecords.length);
+    console.log("All sheetIds in ExtraScanned:", allSheetIdsInExtra);
+    console.log(
+      "Unique sheetIds (should NOT include current):",
+      uniqueSheetIds
+    );
+    console.log(
+      "Is current sheetId in results?",
+      uniqueSheetIds.includes(currentSheetId.toString())
+    );
+    console.log("==============================");
+
+    // Nếu không có quét thừa nào, vẫn trả về danh sách tài sản thiếu (foundInSheets = [])
+    if (!extraRecords || extraRecords.length === 0) {
+      const matches = pagedMissingAssets.map((a) => ({
+        missingAsset: {
+          _id: a._id,
+          assetCode: a.assetCode,
+          assetName: a.assetName,
+          area: a.area,
+          departmentCode: a.departmentCode,
+          departmentName: a.departmentNameZh,
+          epc: a.epc,
+          factoryShortName: a.factoryShortName,
+        },
+        foundInSheets: [],
+      }));
+
+      return res.json({
+        matches,
+        totalMissing,
+        pagination: {
+          page: safePage,
+          limit: limitNum,
+          total: totalMissing,
+          totalPages,
+        },
+      });
+    }
+
+    // 4. Lấy thông tin phiếu nguồn B/C/... và thông tin asset để hiển thị khu vực hiện tại
+    // Lọc lại để đảm bảo không lấy phiếu hiện tại (double check)
+    const currentSheetIdStr = currentSheetId.toString();
+    const sourceSheetIds = [
+      ...new Set(
+        extraRecords
+          .map((e) => {
+            const sheetIdStr = e.sheetId.toString();
+            // Kiểm tra và log nếu có sheetId trùng với phiếu hiện tại
+            if (sheetIdStr === currentSheetIdStr) {
+              console.warn(
+                `⚠️ WARNING: Found ExtraScanned with current sheetId! assetId: ${e.assetId}, sheetId: ${sheetIdStr}`
+              );
+            }
+            return sheetIdStr;
+          })
+          .filter((id) => id !== currentSheetIdStr) // Loại bỏ phiếu hiện tại
+      ),
+    ].map((id) => new mongoose.Types.ObjectId(id));
+
+    console.log(
+      "Filtered sourceSheetIds (after removing current):",
+      sourceSheetIds.map((id) => id.toString())
+    );
+
+    // Chỉ lấy thông tin các phiếu còn tồn tại (không bị xóa)
+    // Điều này đảm bảo không hiển thị quét thừa của các phiếu đã bị xóa
+    const sourceSheets = await InventorySheet.find({
+      _id: { $in: sourceSheetIds },
+      isDeleted: { $ne: true },
+    })
+      .select("_id sheetCode name factoryShortName areas departments")
+      .lean();
+
+    console.log(
+      "Found sourceSheets (existing, not deleted):",
+      sourceSheets.map((s) => ({
+        id: s._id.toString(),
+        code: s.sheetCode,
+        name: s.name,
+      }))
+    );
+
+    // Kiểm tra xem có ExtraScanned nào thuộc phiếu đã bị xóa không
+    const foundSheetIds = new Set(sourceSheets.map((s) => s._id.toString()));
+    const missingSheetIds = sourceSheetIds
+      .map((id) => id.toString())
+      .filter((id) => !foundSheetIds.has(id));
+    if (missingSheetIds.length > 0) {
+      console.warn(
+        `⚠️ WARNING: Found ExtraScanned for deleted/non-existent sheets: ${missingSheetIds.join(
+          ", "
+        )}`
+      );
+      console.warn(
+        "   These ExtraScanned records should have been deleted when their sheets were deleted."
+      );
+      console.warn("   They will be filtered out from the results.");
+    }
+
+    // Kiểm tra xem có phiếu nào trong sourceSheets trùng với phiếu hiện tại không
+    const hasCurrentSheet = sourceSheets.some(
+      (s) => s._id.toString() === currentSheetIdStr
+    );
+    if (hasCurrentSheet) {
+      console.error(
+        "❌ ERROR: Current sheet found in sourceSheets! This should not happen!"
+      );
+    }
+
+    const sheetMap = {};
+    sourceSheets.forEach((s) => {
+      sheetMap[s._id.toString()] = s;
+    });
+
+    const assetIdSetForExtra = [
+      ...new Set(extraRecords.map((e) => e.assetId.toString())),
+    ].map((id) => new mongoose.Types.ObjectId(id));
+
+    const assetsForExtra = await Asset.find({
+      _id: { $in: assetIdSetForExtra },
+    })
+      .select(
+        "_id assetCode assetName area departmentCode departmentNameZh factoryShortName epc"
+      )
+      .lean();
+
+    const assetMap = {};
+    assetsForExtra.forEach((a) => {
+      assetMap[a._id.toString()] = a;
+    });
+
+    // 5. Group extraRecords theo assetId
+    const extraByAssetId = {};
+    extraRecords.forEach((e) => {
+      const key = e.assetId.toString();
+      if (!extraByAssetId[key]) {
+        extraByAssetId[key] = [];
+      }
+      extraByAssetId[key].push(e);
+    });
+
+    const matches = pagedMissingAssets.map((a) => {
+      const key = a._id.toString();
+      const extras = extraByAssetId[key] || [];
+
+      const foundInSheets = extras
+        .filter((ex) => {
+          // Double check: Loại bỏ nếu sheetId trùng với phiếu hiện tại
+          const exSheetIdStr = ex.sheetId.toString();
+          const isCurrentSheet = exSheetIdStr === currentSheetIdStr;
+          if (isCurrentSheet) {
+            console.warn(
+              `⚠️ Filtering out ExtraScanned with current sheetId: ${exSheetIdStr} for asset: ${ex.assetId}`
+            );
+          }
+          return !isCurrentSheet;
+        })
+        .map((ex) => {
+          const exSheetIdStr = ex.sheetId.toString();
+          const srcSheet = sheetMap[exSheetIdStr];
+          const exAsset = assetMap[ex.assetId.toString()];
+
+          // Nếu không tìm thấy thông tin phiếu, log warning chi tiết
+          if (!srcSheet) {
+            console.warn(
+              `⚠️ getMissingMatches: Không tìm thấy thông tin phiếu cho sheetId: ${exSheetIdStr}`
+            );
+            console.warn(
+              `   Available sheetIds in sheetMap: ${Object.keys(sheetMap).join(
+                ", "
+              )}`
+            );
+          }
+
+          return {
+            sheetId: ex.sheetId,
+            sheetCode: srcSheet ? srcSheet.sheetCode : null,
+            sheetName: srcSheet ? srcSheet.name : null,
+            factoryShortName: srcSheet ? srcSheet.factoryShortName : null,
+            // Thông tin phạm vi kiểm kê của phiếu nguồn (để biết quét thừa ở đâu)
+            sourceSheetAreas: srcSheet ? srcSheet.areas || [] : [],
+            sourceSheetDepartments: srcSheet ? srcSheet.departments || [] : [],
+            extraScannedId: ex._id,
+            scannedBy: ex.scannedBy || null,
+            scannedAt: ex.scannedAt || null,
+            // Thông tin vị trí hiện tại của tài sản (theo master Asset)
+            areaCurrent: exAsset ? exAsset.area : null,
+            departmentCodeCurrent: exAsset ? exAsset.departmentCode : null,
+            departmentNameCurrent: exAsset ? exAsset.departmentNameZh : null,
+            assetCode: exAsset ? exAsset.assetCode : null,
+            assetName: exAsset ? exAsset.assetName : null,
+            epc: exAsset ? exAsset.epc : ex.epc,
+          };
+        });
+
+      return {
+        missingAsset: {
+          _id: a._id,
+          assetCode: a.assetCode,
+          assetName: a.assetName,
+          area: a.area,
+          departmentCode: a.departmentCode,
+          departmentName: a.departmentNameZh,
+          epc: a.epc,
+          factoryShortName: a.factoryShortName,
+        },
+        foundInSheets,
+      };
+    });
+
+    res.json({
+      matches,
+      totalMissing,
+      pagination: {
+        page: safePage,
+        limit: limitNum,
+        total: totalMissing,
+        totalPages,
+      },
+    });
+  } catch (err) {
+    console.error("getMissingMatches error:", err);
+    res.status(500).json({ message: "Server error" });
+  }
+};
+
+/**
+ * ✅ MỚI: POST /api/inventory-sheets/:sheetId/confirm-match
+ * Xác nhận rằng 1 tài sản thiếu của phiếu này đã được kiểm kê,
+ * dựa trên việc nó xuất hiện trong danh sách quét thừa của các phiếu khác.
+ *
+ * QUAN TRỌNG:
+ * - Chỉ tạo/cập nhật InventoryCheck cho sheet hiện tại (checked = true).
+ * - KHÔNG thay đổi khu vực/bộ phận của tài sản trong master Asset.
+ * - Dọn toàn bộ ExtraScanned của tài sản đó ở các phiếu KHÁC (một lần dọn hết).
+ */
+exports.confirmMatch = async (req, res) => {
+  try {
+    const { sheetId } = req.params;
+    const { missingAssetId } = req.body;
+
+    if (
+      !mongoose.isValidObjectId(sheetId) ||
+      !mongoose.isValidObjectId(missingAssetId)
+    ) {
+      return res
+        .status(400)
+        .json({ message: "sheetId hoặc missingAssetId không hợp lệ" });
+    }
+
+    const [sheet, asset] = await Promise.all([
+      InventorySheet.findById(sheetId),
+      Asset.findById(missingAssetId),
+    ]);
+
+    if (!sheet || sheet.isDeleted) {
+      return res.status(404).json({ message: "Không tìm thấy phiếu kiểm kê" });
+    }
+
+    if (!asset) {
+      return res.status(404).json({ message: "Không tìm thấy tài sản" });
+    }
+
+    if (sheet.status === "locked") {
+      return res.status(400).json({
+        message: "Phiếu đã bị khóa, không thể xác nhận kiểm kê",
+      });
+    }
+
+    // Đảm bảo tài sản này thuộc phạm vi phiếu (areas/departments)
+    const inAreas =
+      sheet.areas && sheet.areas.length > 0
+        ? sheet.areas.includes(asset.area)
+        : false;
+    const inDepartments =
+      sheet.departments && sheet.departments.length > 0
+        ? sheet.departments.includes(asset.departmentCode)
+        : false;
+
+    if (!inAreas && !inDepartments) {
+      return res.status(400).json({
+        message:
+          "Tài sản không thuộc phạm vi khu vực/bộ phận của phiếu, không thể xác nhận",
+      });
+    }
+
+    // Kiểm tra quyền giống updateCheck / batchCheckByEpc:
+    if (sheet.assignments && sheet.assignments.length > 0) {
+      const currentUserId = req.user?._id?.toString();
+      const currentUsername = req.user?.username;
+
+      if (req.user?.role !== "admin") {
+        const isAssigned = sheet.assignments.some(
+          (assignment) =>
+            assignment.userId?.toString() === currentUserId ||
+            assignment.username === currentUsername
+        );
+
+        if (!isAssigned) {
+          return res.status(403).json({
+            message:
+              "Bạn không có trong danh sách phân công, không thể xác nhận kiểm kê cho phiếu này",
+          });
+        }
+      }
+    }
+
+    const now = new Date();
+
+    // Lấy giá trị cũ (nếu có) cho audit log
+    const oldCheck = await InventoryCheck.findOne({
+      sheetId,
+      assetId: asset._id,
+    });
+
+    // Tạo/cập nhật InventoryCheck cho phiếu hiện tại
+    const checkDoc = await InventoryCheck.findOneAndUpdate(
+      { sheetId, assetId: asset._id },
+      {
+        sheetId,
+        assetId: asset._id,
+        checked: true,
+        checkedBy: req.user?.username || "system",
+        checkedAt: now,
+      },
+      { upsert: true, new: true, setDefaultsOnInsert: true }
+    );
+
+    // Lấy toàn bộ ExtraScanned của tài sản này ở các phiếu KHÁC để ghi log, sau đó dọn hết
+    const extraRecords = await ExtraScanned.find({
+      assetId: asset._id,
+      sheetId: { $ne: sheet._id },
+    }).lean();
+
+    if (extraRecords.length > 0) {
+      await ExtraScanned.deleteMany({
+        assetId: asset._id,
+        sheetId: { $ne: sheet._id },
+      });
+    }
+
+    // Ghi audit log cho hành động xác nhận kiểm kê + dọn ExtraScanned
+    try {
+      await AuditLog.create({
+        entityType: "inventoryMatch",
+        entityId: checkDoc._id,
+        action: "confirm_match",
+        performedBy: req.user?.username || "system",
+        performedByName: req.user?.fullName,
+        changes: {
+          old: oldCheck ? oldCheck.toObject() : null,
+          new: checkDoc.toObject(),
+          extraScannedDeleted: extraRecords,
+        },
+        metadata: {
+          source: "web",
+          sheetId: sheet._id.toString(),
+          sheetCode: sheet.sheetCode,
+          sheetName: sheet.name,
+          assetId: asset._id.toString(),
+          assetCode: asset.assetCode,
+          assetName: asset.assetName,
+          ipAddress: req.ip,
+          userAgent: req.get("user-agent"),
+        },
+      });
+    } catch (auditErr) {
+      console.error("AuditLog error in confirmMatch (non-fatal):", auditErr);
+    }
+
+    res.json({
+      success: true,
+      message:
+        "Đã xác nhận kiểm kê cho phiếu, không thay đổi khu vực/bộ phận của tài sản. Đã dọn các bản ghi quét thừa liên quan.",
+      check: checkDoc,
+      extraScannedDeletedCount: extraRecords.length,
+    });
+  } catch (err) {
+    console.error("confirmMatch error:", err);
+    res.status(500).json({ message: "Server error" });
   }
 };

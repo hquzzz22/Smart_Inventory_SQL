@@ -15,6 +15,30 @@ router.get(
   sheetController.getSheetSummary
 );
 
+// ✅ Danh sách tài sản thiếu trong phiếu (chưa kiểm kê)
+router.get(
+  "/:sheetId/missing-assets",
+  requireAuth,
+  requireRole("checker", "admin"),
+  sheetController.getMissingAssets
+);
+
+// ✅ Đối chiếu tài sản thiếu với tài sản quét thừa ở các phiếu khác
+router.get(
+  "/:sheetId/missing-matches",
+  requireAuth,
+  requireRole("checker", "admin"),
+  sheetController.getMissingMatches
+);
+
+// ✅ Xác nhận một tài sản thiếu đã được kiểm kê dựa trên quét thừa
+router.post(
+  "/:sheetId/confirm-match",
+  requireAuth,
+  requireRole("checker", "admin"),
+  sheetController.confirmMatch
+);
+
 // Nhóm tài sản (nếu bạn đã thêm grouped)
 router.get("/:sheetId/assets/grouped", sheetController.getSheetAssetsGrouped);
 

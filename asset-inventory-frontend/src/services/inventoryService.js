@@ -128,4 +128,29 @@ export const inventoryService = {
     const response = await api.delete(`/inventory-sheets/${sheetId}/extra-scanned`);
     return response.data;
   },
+
+  // Đối chiếu tài sản thiếu với tài sản quét thừa
+  getMissingAssets: async (sheetId, params) => {
+    const response = await api.get(
+      `/inventory-sheets/${sheetId}/missing-assets`,
+      { params }
+    );
+    return response.data;
+  },
+
+  getMissingMatches: async (sheetId, params) => {
+    const response = await api.get(
+      `/inventory-sheets/${sheetId}/missing-matches`,
+      { params }
+    );
+    return response.data;
+  },
+
+  confirmMatch: async (sheetId, data) => {
+    const response = await api.post(
+      `/inventory-sheets/${sheetId}/confirm-match`,
+      data
+    );
+    return response.data;
+  },
 };

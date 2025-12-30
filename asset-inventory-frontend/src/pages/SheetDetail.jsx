@@ -35,6 +35,18 @@ function SheetDetail() {
   const [extraLoading, setExtraLoading] = useState(false);
   const [extraExporting, setExtraExporting] = useState(false);
 
+  // Đối chiếu tài sản thiếu
+  const [missingMatches, setMissingMatches] = useState([]);
+  const [missingSearch, setMissingSearch] = useState("");
+  const [missingPage, setMissingPage] = useState(1);
+  const [missingPagination, setMissingPagination] = useState({
+    page: 1,
+    totalPages: 1,
+    total: 0,
+  });
+  const [missingLoading, setMissingLoading] = useState(false);
+  const [missingError, setMissingError] = useState("");
+
   // ✅ Phân công user
   const [users, setUsers] = useState([]);
   const [selectedUserIds, setSelectedUserIds] = useState([]);
@@ -48,6 +60,8 @@ function SheetDetail() {
     setCurrentPage(1);
     loadAssets(1);
     loadExtraScanned(1);
+    setMissingPage(1);
+    loadMissingMatches(1);
     loadUsers();
   }, [id]);
 
@@ -80,6 +94,19 @@ function SheetDetail() {
   useEffect(() => {
     loadExtraScanned(extraPage);
   }, [extraPage]);
+
+  useEffect(() => {
+    if (viewMode === "reconcile") {
+      setMissingPage(1);
+      loadMissingMatches(1);
+    }
+  }, [viewMode, missingSearch]);
+
+  useEffect(() => {
+    if (viewMode === "reconcile") {
+      loadMissingMatches(missingPage);
+    }
+  }, [missingPage]);
 
   const loadSheet = async () => {
     try {
@@ -299,6 +326,42 @@ function SheetDetail() {
     }
   };
 
+  // Đối chiếu tài sản thiếu
+  const loadMissingMatches = async (page = missingPage) => {
+    try {
+      setMissingLoading(true);
+      setMissingError("");
+      const params = {
+        page,
+        limit: 50,
+      };
+      if (missingSearch) params.search = missingSearch;
+      const result = await inventoryService.getMissingMatches(id, params);
+      setMissingMatches(result.matches || []);
+      if (result.pagination) {
+        setMissingPagination({
+          page: result.pagination.page || 1,
+          totalPages: result.pagination.totalPages || 1,
+          total: result.totalMissing ?? result.pagination.total ?? 0,
+        });
+      } else {
+        setMissingPagination({
+          page: 1,
+          totalPages: 1,
+          total: result.totalMissing ?? (result.matches || []).length,
+        });
+      }
+    } catch (err) {
+      console.error("Không thể tải danh sách tài sản thiếu & quét thừa", err);
+      setMissingError(
+        err.response?.data?.message ||
+          "Không thể tải dữ liệu đối chiếu tài sản thiếu"
+      );
+    } finally {
+      setMissingLoading(false);
+    }
+  };
+
   const handleDeleteExtra = async (assetId) => {
     if (!window.confirm("Bạn chắc chắn xóa bản ghi quét thừa này?")) return;
     try {
@@ -309,22 +372,22 @@ function SheetDetail() {
     }
   };
 
-  const handleDeleteAllExtra = async () => {
-    if (
-      !window.confirm(
-        "Bạn chắc chắn xóa TẤT CẢ bản ghi quét thừa của phiếu này?"
-      )
-    )
-      return;
-    try {
-      await inventoryService.deleteAllExtraScanned(id);
-      loadExtraScanned(1);
-    } catch (err) {
-      alert(
-        "Không thể xóa tất cả: " + (err.response?.data?.message || err.message)
-      );
-    }
-  };
+  // const handleDeleteAllExtra = async () => {
+  //   if (
+  //     !window.confirm(
+  //       "Bạn chắc chắn xóa TẤT CẢ bản ghi quét thừa của phiếu này?"
+  //     )
+  //   )
+  //     return;
+  //   try {
+  //     await inventoryService.deleteAllExtraScanned(id);
+  //     loadExtraScanned(1);
+  //   } catch (err) {
+  //     alert(
+  //       "Không thể xóa tất cả: " + (err.response?.data?.message || err.message)
+  //     );
+  //   }
+  // };
 
   const handleExportExtra = async () => {
     try {
@@ -389,9 +452,27 @@ function SheetDetail() {
     }
   };
 
-  const formatDate = (dateStr) => {
-    if (!dateStr) return "";
-    return new Date(dateStr).toLocaleString("vi-VN");
+  const handleConfirmMatch = async (missingAssetId) => {
+    if (
+      !window.confirm(
+        "Xác nhận tài sản này đã được kiểm kê cho phiếu hiện tại? Tất cả bản ghi quét thừa liên quan ở các phiếu khác sẽ được dọn."
+      )
+    ) {
+      return;
+    }
+
+    try {
+      await inventoryService.confirmMatch(id, { missingAssetId });
+      // Reload dữ liệu: summary, quét thừa, đối chiếu
+      await loadSummary();
+      await loadExtraScanned(extraPage);
+      await loadMissingMatches(missingPage);
+    } catch (err) {
+      alert(
+        "Không thể xác nhận kiểm kê: " +
+          (err.response?.data?.message || err.message)
+      );
+    }
   };
 
   const getProgress = () => {
@@ -754,6 +835,16 @@ function SheetDetail() {
                 />
               </svg>
               Tài sản ngoài phiếu
+            </button>
+            <button
+              onClick={() => setViewMode("reconcile")}
+              className={`px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
+                viewMode === "reconcile"
+                  ? "bg-white text-indigo-600 shadow"
+                  : "text-gray-700 hover:bg-white"
+              }`}
+            >
+              Đối chiếu thiếu
             </button>
           </div>
         </div>
@@ -1181,6 +1272,289 @@ function SheetDetail() {
                     Hiển thị {(extraPagination.page - 1) * 50 + 1} -{" "}
                     {Math.min(extraPagination.page * 50, extraPagination.total)}{" "}
                     trong tổng số {extraPagination.total} quét thừa
+                  </div>
+                </div>
+              )}
+          </div>
+        )}
+
+        {/* Reconcile Missing Assets Section */}
+        {viewMode === "reconcile" && (
+          <div className="bg-white rounded-xl shadow-sm p-6 sm:p-8">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
+              <div>
+                <h2 className="text-xl sm:text-2xl font-bold text-gray-900 mb-1">
+                  Đối chiếu tài sản thiếu
+                </h2>
+                <p className="text-sm text-gray-600">
+                  Tổng số tài sản thiếu:{" "}
+                  <span className="font-semibold text-indigo-600">
+                    {missingPagination.total || 0}
+                  </span>
+                </p>
+              </div>
+            </div>
+
+            {/* Filters */}
+            <div className="flex flex-col lg:flex-row gap-4 mb-6">
+              <input
+                type="text"
+                placeholder="Tìm theo mã, tên tài sản hoặc EPC..."
+                value={missingSearch}
+                onChange={(e) => setMissingSearch(e.target.value)}
+                className="flex-1 px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
+              />
+            </div>
+
+            {/* Content */}
+            {missingLoading ? (
+              <div className="flex justify-center py-10">
+                <div className="flex items-center gap-2 text-gray-600">
+                  <svg
+                    className="animate-spin h-5 w-5 text-indigo-600"
+                    xmlns="http://www.w3.org/2000/svg"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                  >
+                    <circle
+                      className="opacity-25"
+                      cx="12"
+                      cy="12"
+                      r="10"
+                      stroke="currentColor"
+                      strokeWidth="4"
+                    ></circle>
+                    <path
+                      className="opacity-75"
+                      fill="currentColor"
+                      d="M4 12a8 8 0 018-8v8z"
+                    ></path>
+                  </svg>
+                  <span>Đang tải dữ liệu đối chiếu...</span>
+                </div>
+              </div>
+            ) : missingError ? (
+              <div className="p-4 bg-red-50 border border-red-200 text-red-800 rounded-lg">
+                {missingError}
+              </div>
+            ) : missingMatches.length === 0 ? (
+              <div className="text-center py-10 text-gray-500">
+                Không có tài sản thiếu trong phiếu này.
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {missingMatches.map((item, idx) => {
+                  const ma = item.missingAsset;
+                  const found = item.foundInSheets || [];
+                  const hasMatch = found.length > 0;
+
+                  return (
+                    <div
+                      key={ma._id || idx}
+                      className="border border-gray-200 rounded-lg overflow-hidden"
+                    >
+                      <div className="grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-gray-200">
+                        {/* Missing asset info */}
+                        <div className="p-4 sm:p-5 bg-gray-50">
+                          <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">
+                            Tài sản thiếu trong phiếu
+                          </p>
+                          <div className="space-y-1">
+                            <p className="text-sm font-mono font-semibold text-indigo-600">
+                              {ma.assetCode || "—"}
+                            </p>
+                            <p className="text-sm text-gray-900">
+                              {ma.assetName || "—"}
+                            </p>
+                            <p className="text-xs text-gray-600 mt-1">
+                              Khu vực phiếu:{" "}
+                              <span className="font-medium">
+                                {ma.area || "—"}
+                              </span>
+                            </p>
+                            <p className="text-xs text-gray-600">
+                              Bộ phận phiếu:{" "}
+                              <span className="font-medium">
+                                {ma.departmentName || ma.departmentCode || "—"}
+                              </span>
+                            </p>
+                          </div>
+                        </div>
+
+                        {/* Found in other sheets */}
+                        <div className="p-4 sm:p-5">
+                          <div className="flex items-center justify-between mb-2">
+                            <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide">
+                              Tìm thấy trong phiếu khác
+                            </p>
+                            {hasMatch && canCheck && (
+                              <button
+                                onClick={() => handleConfirmMatch(ma._id)}
+                                className="px-3 py-1.5 bg-indigo-600 text-white rounded-lg text-xs font-semibold hover:bg-indigo-700 transition-colors"
+                              >
+                                Xác nhận kiểm kê cho phiếu này
+                              </button>
+                            )}
+                          </div>
+
+                          {found.length === 0 ? (
+                            <p className="text-xs text-gray-500">
+                              Không tìm thấy tài sản này trong danh sách quét
+                              thừa của các phiếu khác.
+                            </p>
+                          ) : (
+                            <div className="space-y-3 max-h-64 overflow-y-auto">
+                              {found.map((f, i) => (
+                                <div
+                                  key={`${f.sheetId}-${i}`}
+                                  className="border border-indigo-200 rounded-lg px-4 py-3 bg-indigo-50"
+                                >
+                                  {/* Thông tin phiếu nguồn */}
+                                  <div className="mb-2 pb-2 border-b border-indigo-200">
+                                    <p className="text-xs font-semibold text-indigo-700 uppercase tracking-wide mb-1">
+                                      Quét thừa ở phiếu:
+                                    </p>
+                                    <p className="text-sm font-bold text-indigo-900">
+                                      {f.sheetCode || "N/A"}
+                                    </p>
+                                    <p className="text-xs text-indigo-700">
+                                      {f.sheetName || "—"}
+                                    </p>
+                                  </div>
+
+                                  {/* Phạm vi kiểm kê của phiếu nguồn */}
+                                  {(f.sourceSheetAreas?.length > 0 ||
+                                    f.sourceSheetDepartments?.length > 0) && (
+                                    <div className="mb-2 pb-2 border-b border-indigo-200">
+                                      <p className="text-xs font-semibold text-gray-600 mb-1">
+                                        Phiếu này kiểm kê:
+                                      </p>
+                                      {f.sourceSheetAreas?.length > 0 && (
+                                        <p className="text-xs text-gray-700">
+                                          Khu vực:{" "}
+                                          <span className="font-medium">
+                                            {f.sourceSheetAreas.join(", ")}
+                                          </span>
+                                        </p>
+                                      )}
+                                      {f.sourceSheetDepartments?.length > 0 && (
+                                        <p className="text-xs text-gray-700">
+                                          Bộ phận:{" "}
+                                          <span className="font-medium">
+                                            {f.sourceSheetDepartments.join(
+                                              ", "
+                                            )}
+                                          </span>
+                                        </p>
+                                      )}
+                                    </div>
+                                  )}
+
+                                  {/* Vị trí hiện tại của tài sản */}
+                                  <div className="mb-2">
+                                    <p className="text-xs font-semibold text-gray-600 mb-1">
+                                      Tài sản hiện tại đang ở:
+                                    </p>
+                                    <p className="text-xs text-gray-700">
+                                      Khu vực:{" "}
+                                      <span className="font-medium text-gray-900">
+                                        {f.areaCurrent || "—"}
+                                      </span>
+                                    </p>
+                                    <p className="text-xs text-gray-700">
+                                      Bộ phận:{" "}
+                                      <span className="font-medium text-gray-900">
+                                        {f.departmentNameCurrent ||
+                                          f.departmentCodeCurrent ||
+                                          "—"}
+                                      </span>
+                                    </p>
+                                  </div>
+
+                                  {/* Thông tin quét */}
+                                  <div className="text-xs text-gray-600 space-y-0.5">
+                                    {f.epc && (
+                                      <p>
+                                        EPC:{" "}
+                                        <span className="font-mono text-gray-800">
+                                          {f.epc}
+                                        </span>
+                                      </p>
+                                    )}
+                                    <p>
+                                      Quét bởi:{" "}
+                                      <span className="font-medium">
+                                        {f.scannedBy || "—"}
+                                      </span>
+                                    </p>
+                                    {f.scannedAt && (
+                                      <p>
+                                        Thời gian:{" "}
+                                        <span className="font-medium">
+                                          {new Date(f.scannedAt).toLocaleString(
+                                            "vi-VN"
+                                          )}
+                                        </span>
+                                      </p>
+                                    )}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Pagination */}
+            {!missingLoading &&
+              missingMatches.length > 0 &&
+              missingPagination.totalPages > 1 && (
+                <div className="mt-6 flex items-center justify-between border-t border-gray-200 pt-4">
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => {
+                        if (missingPage > 1) setMissingPage(missingPage - 1);
+                      }}
+                      disabled={missingPage === 1}
+                      className={`px-4 py-2 rounded-lg text-sm font-semibold transition-colors ${
+                        missingPage === 1
+                          ? "bg-gray-100 text-gray-400 cursor-not-allowed"
+                          : "bg-indigo-600 text-white hover:bg-indigo-700"
+                      }`}
+                    >
+                      ← Trước
+                    </button>
+                    <span className="px-4 py-2 bg-gray-100 rounded-lg text-sm font-semibold text-gray-700">
+                      {missingPage} / {missingPagination.totalPages}
+                    </span>
+                    <button
+                      onClick={() => {
+                        if (missingPage < missingPagination.totalPages) {
+                          setMissingPage(missingPage + 1);
+                        }
+                      }}
+                      disabled={missingPage === missingPagination.totalPages}
+                      className={`px-4 py-2 rounded-lg text-sm font-semibold transition-colors ${
+                        missingPage === missingPagination.totalPages
+                          ? "bg-gray-100 text-gray-400 cursor-not-allowed"
+                          : "bg-indigo-600 text-white hover:bg-indigo-700"
+                      }`}
+                    >
+                      Sau →
+                    </button>
+                  </div>
+                  <div className="text-sm text-gray-600">
+                    Hiển thị {(missingPagination.page - 1) * 50 + 1} -{" "}
+                    {Math.min(
+                      missingPagination.page * 50,
+                      missingPagination.total
+                    )}{" "}
+                    trong tổng số {missingPagination.total} tài sản thiếu
                   </div>
                 </div>
               )}

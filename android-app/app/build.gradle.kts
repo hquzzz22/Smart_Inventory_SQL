@@ -14,7 +14,7 @@ android {
     // - Development: "http://10.0.2.2:8000/api/" (cho Android Emulator)
     // - Local network: "http://192.168.x.x:8000/api/" (thay x.x bằng IP máy tính)
     // - Production: "http://160.25.81.65:8000/api/"
-    val baseUrl = "\"http://160.25.81.65:8000/api/\""
+    val baseUrl = "\"http://192.168.11.127:8000/api/\""
     // ============================================
 
     defaultConfig {
