@@ -83,6 +83,12 @@ const auditLogSchema = new mongoose.Schema(
 
       // ✅ THÊM: Đối với quét thừa
       epc: String,
+
+      // Đối với user
+      username: String,
+      fullName: String,
+      role: String,
+      isActive: Boolean,
     },
   },
   {

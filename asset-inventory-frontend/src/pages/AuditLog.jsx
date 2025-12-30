@@ -322,6 +322,7 @@ function AuditLog() {
                           {getActionBadge(log.action)}
                         </td>
                         <td className="px-6 py-4 text-sm text-gray-900">
+                          {/* Asset info */}
                           {log.metadata?.assetCode && (
                             <div>
                               <span className="font-mono font-semibold text-indigo-600">
@@ -334,6 +335,8 @@ function AuditLog() {
                               )}
                             </div>
                           )}
+
+                          {/* Sheet info */}
                           {log.metadata?.sheetCode && (
                             <div>
                               <span className="font-mono font-semibold text-purple-600">
@@ -346,6 +349,42 @@ function AuditLog() {
                               )}
                             </div>
                           )}
+
+                          {/* User info */}
+                          {log.entityType === "user" && log.metadata?.username && (
+                            <div>
+                              <span className="font-mono font-semibold text-gray-900">
+                                {log.metadata.username}
+                              </span>
+                              {log.metadata.fullName && (
+                                <span className="text-gray-600 ml-2">
+                                  - {log.metadata.fullName}
+                                </span>
+                              )}
+                              {(log.metadata.role || log.metadata.isActive !== undefined) && (
+                                <div className="text-xs text-gray-500 mt-1">
+                                  {log.metadata.role && (
+                                    <span>
+                                      Quyền:{" "}
+                                      <span className="font-medium">
+                                        {log.metadata.role}
+                                      </span>
+                                    </span>
+                                  )}
+                                  {log.metadata.isActive !== undefined && (
+                                    <span className="ml-2">
+                                      Trạng thái:{" "}
+                                      <span className="font-medium">
+                                        {log.metadata.isActive ? "Đang hoạt động" : "Đã vô hiệu hóa"}
+                                      </span>
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          )}
+
+                          {/* Source info */}
                           {log.metadata?.source && (
                             <div className="text-xs text-gray-500 mt-1">
                               Nguồn: {log.metadata.source}

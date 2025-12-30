@@ -88,3 +88,27 @@ class AssetInventoryApplication : Application() {
 
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

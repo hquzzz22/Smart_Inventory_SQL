@@ -455,7 +455,7 @@ function SheetDetail() {
   const handleConfirmMatch = async (missingAssetId) => {
     if (
       !window.confirm(
-        "Xác nhận tài sản này đã được kiểm kê cho phiếu hiện tại? Tất cả bản ghi quét thừa liên quan ở các phiếu khác sẽ được dọn."
+        "Xác nhận tài sản này đã được kiểm kê cho phiếu hiện tại? Bản ghi quét thừa ở các phiếu khác sẽ được giữ lại để các phiếu cùng khu vực cũng có thể xác nhận."
       )
     ) {
       return;

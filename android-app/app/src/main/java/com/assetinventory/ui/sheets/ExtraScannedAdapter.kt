@@ -149,3 +149,27 @@ class ExtraScannedAdapter(
 
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

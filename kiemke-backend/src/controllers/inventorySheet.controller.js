@@ -1860,7 +1860,8 @@ exports.getMissingMatches = async (req, res) => {
  * QUAN TRỌNG:
  * - Chỉ tạo/cập nhật InventoryCheck cho sheet hiện tại (checked = true).
  * - KHÔNG thay đổi khu vực/bộ phận của tài sản trong master Asset.
- * - Dọn toàn bộ ExtraScanned của tài sản đó ở các phiếu KHÁC (một lần dọn hết).
+ * - KHÔNG xóa ExtraScanned của tài sản đó ở các phiếu khác (để các phiếu khác cùng khu vực cũng có thể xác nhận).
+ * - ExtraScanned chỉ bị xóa khi xóa phiếu (trong deleteSheet).
  */
 exports.confirmMatch = async (req, res) => {
   try {
@@ -1954,20 +1955,16 @@ exports.confirmMatch = async (req, res) => {
       { upsert: true, new: true, setDefaultsOnInsert: true }
     );
 
-    // Lấy toàn bộ ExtraScanned của tài sản này ở các phiếu KHÁC để ghi log, sau đó dọn hết
+    // Lấy thông tin ExtraScanned của tài sản này ở các phiếu KHÁC để ghi log (KHÔNG xóa)
+    // Giữ lại để các phiếu khác cùng khu vực cũng có thể xác nhận
     const extraRecords = await ExtraScanned.find({
       assetId: asset._id,
       sheetId: { $ne: sheet._id },
-    }).lean();
+    })
+      .select("sheetId scannedBy scannedAt")
+      .lean();
 
-    if (extraRecords.length > 0) {
-      await ExtraScanned.deleteMany({
-        assetId: asset._id,
-        sheetId: { $ne: sheet._id },
-      });
-    }
-
-    // Ghi audit log cho hành động xác nhận kiểm kê + dọn ExtraScanned
+    // Ghi audit log cho hành động xác nhận kiểm kê
     try {
       await AuditLog.create({
         entityType: "inventoryMatch",
@@ -1978,7 +1975,7 @@ exports.confirmMatch = async (req, res) => {
         changes: {
           old: oldCheck ? oldCheck.toObject() : null,
           new: checkDoc.toObject(),
-          extraScannedDeleted: extraRecords,
+          extraScannedFound: extraRecords, // Ghi lại thông tin ExtraScanned (không xóa)
         },
         metadata: {
           source: "web",
@@ -1988,6 +1985,7 @@ exports.confirmMatch = async (req, res) => {
           assetId: asset._id.toString(),
           assetCode: asset.assetCode,
           assetName: asset.assetName,
+          note: "ExtraScanned được giữ lại để các phiếu khác cùng khu vực cũng có thể xác nhận",
           ipAddress: req.ip,
           userAgent: req.get("user-agent"),
         },
@@ -1999,9 +1997,9 @@ exports.confirmMatch = async (req, res) => {
     res.json({
       success: true,
       message:
-        "Đã xác nhận kiểm kê cho phiếu, không thay đổi khu vực/bộ phận của tài sản. Đã dọn các bản ghi quét thừa liên quan.",
+        "Đã xác nhận kiểm kê cho phiếu, không thay đổi khu vực/bộ phận của tài sản. Bản ghi quét thừa ở các phiếu khác được giữ lại để các phiếu cùng khu vực cũng có thể xác nhận.",
       check: checkDoc,
-      extraScannedDeletedCount: extraRecords.length,
+      extraScannedFoundCount: extraRecords.length,
     });
   } catch (err) {
     console.error("confirmMatch error:", err);

@@ -1,5 +1,6 @@
 const bcrypt = require("bcryptjs");
 const User = require("../models/user.model");
+const AuditLog = require("../models/auditLog.model");
 
 /**
  * GET /api/users
@@ -81,6 +82,31 @@ exports.createUser = async (req, res) => {
     const userResponse = user.toObject();
     delete userResponse.passwordHash;
 
+    // Audit log
+    try {
+      await AuditLog.create({
+        entityType: "user",
+        entityId: user._id,
+        action: "create",
+        performedBy: req.user?.username || "system",
+        performedByName: req.user?.fullName,
+        changes: {
+          new: userResponse,
+        },
+        metadata: {
+          source: "web",
+          username: user.username,
+          fullName: user.fullName,
+          role: user.role,
+          isActive: user.isActive,
+          ipAddress: req.ip,
+          userAgent: req.get("user-agent"),
+        },
+      });
+    } catch (logErr) {
+      console.error("Audit log createUser error (non-fatal):", logErr);
+    }
+
     res.status(201).json({
       message: "Tạo user thành công",
       user: userResponse,
@@ -105,6 +131,8 @@ exports.updateUser = async (req, res) => {
       return res.status(404).json({ message: "Không tìm thấy user" });
     }
 
+    const oldUser = user.toObject();
+
     // Cập nhật các trường
     if (fullName !== undefined) user.fullName = fullName;
     if (role !== undefined) {
@@ -124,6 +152,34 @@ exports.updateUser = async (req, res) => {
 
     const userResponse = user.toObject();
     delete userResponse.passwordHash;
+
+    // Audit log
+    try {
+      const oldForLog = { ...oldUser };
+      delete oldForLog.passwordHash;
+      await AuditLog.create({
+        entityType: "user",
+        entityId: user._id,
+        action: "update",
+        performedBy: req.user?.username || "system",
+        performedByName: req.user?.fullName,
+        changes: {
+          old: oldForLog,
+          new: userResponse,
+        },
+        metadata: {
+          source: "web",
+          username: user.username,
+          fullName: user.fullName,
+          role: user.role,
+          isActive: user.isActive,
+          ipAddress: req.ip,
+          userAgent: req.get("user-agent"),
+        },
+      });
+    } catch (logErr) {
+      console.error("Audit log updateUser error (non-fatal):", logErr);
+    }
 
     res.json({
       message: "Cập nhật user thành công",
@@ -156,6 +212,34 @@ exports.deleteUser = async (req, res) => {
       return res.status(404).json({ message: "Không tìm thấy user" });
     }
 
+    const oldUser = user.toObject();
+    delete oldUser.passwordHash;
+
+    // Audit log
+    try {
+      await AuditLog.create({
+        entityType: "user",
+        entityId: user._id,
+        action: "delete",
+        performedBy: req.user?.username || "system",
+        performedByName: req.user?.fullName,
+        changes: {
+          old: oldUser,
+        },
+        metadata: {
+          source: "web",
+          username: oldUser.username,
+          fullName: oldUser.fullName,
+          role: oldUser.role,
+          isActive: oldUser.isActive,
+          ipAddress: req.ip,
+          userAgent: req.get("user-agent"),
+        },
+      });
+    } catch (logErr) {
+      console.error("Audit log deleteUser error (non-fatal):", logErr);
+    }
+
     res.json({ message: "Xóa user thành công" });
   } catch (err) {
     console.error("deleteUser error:", err);
@@ -183,11 +267,41 @@ exports.toggleUserActive = async (req, res) => {
       return res.status(404).json({ message: "Không tìm thấy user" });
     }
 
+    const oldUser = user.toObject();
+
     user.isActive = !user.isActive;
     await user.save();
 
     const userResponse = user.toObject();
     delete userResponse.passwordHash;
+
+    // Audit log
+    try {
+      const oldForLog = { ...oldUser };
+      delete oldForLog.passwordHash;
+      await AuditLog.create({
+        entityType: "user",
+        entityId: user._id,
+        action: "update",
+        performedBy: req.user?.username || "system",
+        performedByName: req.user?.fullName,
+        changes: {
+          old: oldForLog,
+          new: userResponse,
+        },
+        metadata: {
+          source: "web",
+          username: user.username,
+          fullName: user.fullName,
+          role: user.role,
+          isActive: user.isActive,
+          ipAddress: req.ip,
+          userAgent: req.get("user-agent"),
+        },
+      });
+    } catch (logErr) {
+      console.error("Audit log toggleUserActive error (non-fatal):", logErr);
+    }
 
     res.json({
       message: `User đã được ${user.isActive ? "kích hoạt" : "vô hiệu hóa"}`,
