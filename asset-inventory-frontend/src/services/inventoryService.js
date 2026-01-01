@@ -153,4 +153,13 @@ export const inventoryService = {
     );
     return response.data;
   },
+
+  // ✅ MỚI: Xác nhận tất cả tài sản thiếu có đối chiếu
+  confirmMatchAll: async (sheetId, search) => {
+    const response = await api.post(
+      `/inventory-sheets/${sheetId}/confirm-match-all`,
+      { search }
+    );
+    return response.data;
+  },
 };

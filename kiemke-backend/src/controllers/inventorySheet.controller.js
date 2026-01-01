@@ -1866,6 +1866,275 @@ exports.getMissingMatches = async (req, res) => {
  * - KHÔNG xóa ExtraScanned của tài sản đó ở các phiếu khác (để các phiếu khác cùng khu vực cũng có thể xác nhận).
  * - ExtraScanned chỉ bị xóa khi xóa phiếu (trong deleteSheet).
  */
+// ✅ MỚI: Xác nhận tất cả tài sản thiếu có đối chiếu (found trong ExtraScanned của các phiếu khác)
+// POST /api/inventory-sheets/:sheetId/confirm-match-all
+// Body (optional): { search?: string }
+exports.confirmMatchAll = async (req, res) => {
+  try {
+    const { sheetId } = req.params;
+    const { search } = req.body || {};
+
+    if (!mongoose.isValidObjectId(sheetId)) {
+      return res.status(400).json({ message: "sheetId không hợp lệ" });
+    }
+
+    const sheet = await InventorySheet.findById(sheetId);
+    if (!sheet || sheet.isDeleted) {
+      return res.status(404).json({ message: "Không tìm thấy phiếu kiểm kê" });
+    }
+
+    if (sheet.status === "locked") {
+      return res
+        .status(400)
+        .json({ message: "Phiếu đã bị khóa, không thể xác nhận kiểm kê" });
+    }
+
+    // ✅ Kiểm tra quyền giống confirmMatch/updateCheck
+    if (sheet.assignments && sheet.assignments.length > 0) {
+      const currentUserId = req.user?._id?.toString();
+      const currentUsername = req.user?.username;
+
+      if (req.user?.role !== "admin") {
+        const isAssigned = sheet.assignments.some(
+          (assignment) =>
+            assignment.userId?.toString() === currentUserId ||
+            assignment.username === currentUsername
+        );
+
+        if (!isAssigned) {
+          return res.status(403).json({
+            message:
+              "Bạn không có trong danh sách phân công, không thể xác nhận kiểm kê cho phiếu này",
+          });
+        }
+      }
+    }
+
+    // 1) Lấy danh sách tài sản thuộc phạm vi phiếu
+    const assetQuery = { $or: [] };
+    if (sheet.areas && sheet.areas.length > 0) {
+      assetQuery.$or.push({ area: { $in: sheet.areas } });
+    }
+    if (sheet.departments && sheet.departments.length > 0) {
+      assetQuery.$or.push({ departmentCode: { $in: sheet.departments } });
+    }
+
+    if (assetQuery.$or.length === 0) {
+      return res.json({
+        totalMissing: 0,
+        matchedMissing: 0,
+        confirmed: 0,
+        skipped: 0,
+        results: [],
+      });
+    }
+
+    if (search && String(search).trim()) {
+      const regex = new RegExp(String(search).trim(), "i");
+      assetQuery.$and = [
+        {
+          $or: [{ assetCode: regex }, { assetName: regex }, { epc: regex }],
+        },
+      ];
+    }
+
+    const allAssets = await Asset.find(assetQuery)
+      .select("_id assetCode assetName area departmentCode epc")
+      .lean();
+
+    if (!allAssets.length) {
+      return res.json({
+        totalMissing: 0,
+        matchedMissing: 0,
+        confirmed: 0,
+        skipped: 0,
+        results: [],
+      });
+    }
+
+    const assetIds = allAssets.map((a) => a._id);
+
+    // 2) Lấy những asset đã checked=true trong phiếu => loại ra để còn missing
+    const checkedDocs = await InventoryCheck.find({
+      sheetId: sheet._id,
+      assetId: { $in: assetIds },
+      checked: true,
+    })
+      .select("assetId")
+      .lean();
+
+    const checkedSet = new Set(checkedDocs.map((c) => c.assetId.toString()));
+    const missingAssets = allAssets.filter(
+      (a) => !checkedSet.has(a._id.toString())
+    );
+
+    if (!missingAssets.length) {
+      return res.json({
+        totalMissing: 0,
+        matchedMissing: 0,
+        confirmed: 0,
+        skipped: 0,
+        results: [],
+      });
+    }
+
+    // 3) Chỉ lấy missing có match: tồn tại ExtraScanned ở các phiếu khác
+    const currentSheetObjectId = new mongoose.Types.ObjectId(sheet._id);
+
+    const extraRecords = await ExtraScanned.find({
+      assetId: { $in: missingAssets.map((a) => a._id) },
+      sheetId: { $ne: currentSheetObjectId },
+    })
+      .select("assetId sheetId")
+      .lean();
+
+    if (!extraRecords.length) {
+      return res.json({
+        totalMissing: missingAssets.length,
+        matchedMissing: 0,
+        confirmed: 0,
+        skipped: missingAssets.length,
+        results: [],
+        message: "Không có tài sản thiếu nào có đối chiếu từ phiếu khác",
+      });
+    }
+
+    // Group sheetIds theo assetId
+    const sourceSheetIdsByAsset = new Map(); // assetIdStr -> Set(sheetIdStr)
+    for (const ex of extraRecords) {
+      const aid = ex.assetId.toString();
+      const sid = ex.sheetId.toString();
+      if (!sourceSheetIdsByAsset.has(aid))
+        sourceSheetIdsByAsset.set(aid, new Set());
+      sourceSheetIdsByAsset.get(aid).add(sid);
+    }
+
+    const matchedMissingAssets = missingAssets.filter((a) =>
+      sourceSheetIdsByAsset.has(a._id.toString())
+    );
+
+    // Load info phiếu nguồn (sheetCode/name) 1 lần
+    const allSourceSheetIds = [
+      ...new Set(extraRecords.map((e) => e.sheetId.toString())),
+    ].map((id) => new mongoose.Types.ObjectId(id));
+
+    const sourceSheets = await InventorySheet.find({
+      _id: { $in: allSourceSheetIds },
+    })
+      .select("_id sheetCode name")
+      .lean();
+
+    const sourceSheetMap = new Map(
+      sourceSheets.map((s) => [s._id.toString(), s])
+    );
+
+    const now = new Date();
+
+    const results = [];
+    let confirmed = 0;
+    let skipped = 0;
+
+    for (const a of matchedMissingAssets) {
+      const aidStr = a._id.toString();
+      const sourceSet = sourceSheetIdsByAsset.get(aidStr) || new Set();
+      const sourceLabels = [...sourceSet]
+        .map((sid) => {
+          const s = sourceSheetMap.get(sid);
+          return s ? `${s.sheetCode}${s.name ? ` (${s.name})` : ""}` : sid;
+        })
+        .join(", ");
+
+      const matchNote = `Đối chiếu từ phiếu: ${
+        sourceLabels || "(không xác định)"
+      }`;
+
+      try {
+        const oldCheck = await InventoryCheck.findOne({
+          sheetId: sheet._id,
+          assetId: a._id,
+        });
+
+        const checkDoc = await InventoryCheck.findOneAndUpdate(
+          { sheetId: sheet._id, assetId: a._id },
+          {
+            sheetId: sheet._id,
+            assetId: a._id,
+            checked: true,
+            checkedBy: req.user?.username || "system",
+            checkedAt: now,
+            note: matchNote,
+          },
+          { upsert: true, new: true, setDefaultsOnInsert: true }
+        );
+
+        // audit log (non-fatal)
+        try {
+          await AuditLog.create({
+            entityType: "inventoryMatch",
+            entityId: checkDoc._id,
+            action: "confirm_match_all",
+            performedBy: req.user?.username || "system",
+            performedByName: req.user?.fullName,
+            changes: {
+              old: oldCheck ? oldCheck.toObject() : null,
+              new: checkDoc.toObject(),
+              sourceSheets: [...sourceSet],
+            },
+            metadata: {
+              source: "web",
+              sheetId: sheet._id.toString(),
+              sheetCode: sheet.sheetCode,
+              sheetName: sheet.name,
+              assetId: a._id.toString(),
+              assetCode: a.assetCode,
+              assetName: a.assetName,
+              note: "Xác nhận hàng loạt từ đối chiếu thiếu",
+              ipAddress: req.ip,
+              userAgent: req.get("user-agent"),
+            },
+          });
+        } catch (auditErr) {
+          console.error(
+            "AuditLog error in confirmMatchAll (non-fatal):",
+            auditErr
+          );
+        }
+
+        results.push({
+          assetId: a._id.toString(),
+          assetCode: a.assetCode,
+          success: true,
+          note: matchNote,
+        });
+        confirmed++;
+      } catch (err) {
+        results.push({
+          assetId: a._id.toString(),
+          assetCode: a.assetCode,
+          success: false,
+          message: err.message || "Lỗi khi xác nhận",
+        });
+      }
+    }
+
+    // missingAssets nhưng không có match
+    skipped = missingAssets.length - matchedMissingAssets.length;
+
+    return res.json({
+      totalMissing: missingAssets.length,
+      matchedMissing: matchedMissingAssets.length,
+      confirmed,
+      skipped,
+      results,
+    });
+  } catch (err) {
+    console.error("confirmMatchAll error:", err);
+    return res
+      .status(500)
+      .json({ message: "Server error", error: err.message });
+  }
+};
+
 exports.confirmMatch = async (req, res) => {
   try {
     const { sheetId } = req.params;

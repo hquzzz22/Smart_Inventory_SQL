@@ -39,6 +39,14 @@ router.post(
   sheetController.confirmMatch
 );
 
+// ✅ MỚI: Xác nhận tất cả tài sản thiếu có đối chiếu
+router.post(
+  "/:sheetId/confirm-match-all",
+  requireAuth,
+  requireRole("checker", "admin"),
+  sheetController.confirmMatchAll
+);
+
 // Nhóm tài sản (nếu bạn đã thêm grouped)
 router.get("/:sheetId/assets/grouped", sheetController.getSheetAssetsGrouped);
 

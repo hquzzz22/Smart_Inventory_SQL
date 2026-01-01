@@ -46,6 +46,7 @@ function SheetDetail() {
   });
   const [missingLoading, setMissingLoading] = useState(false);
   const [missingError, setMissingError] = useState("");
+  const [confirmAllLoading, setConfirmAllLoading] = useState(false);
 
   // ✅ Phân công user
   const [users, setUsers] = useState([]);
@@ -452,6 +453,41 @@ function SheetDetail() {
     }
   };
 
+  const handleConfirmMatchAll = async () => {
+    if (
+      !window.confirm(
+        "Xác nhận TẤT CẢ tài sản thiếu có đối chiếu (tìm thấy trong quét thừa của phiếu khác) là đã kiểm kê cho phiếu hiện tại?"
+      )
+    ) {
+      return;
+    }
+
+    try {
+      setConfirmAllLoading(true);
+      const result = await inventoryService.confirmMatchAll(id, missingSearch);
+
+      alert(
+        `Hoàn tất xác nhận hàng loạt.\n` +
+          `Tổng thiếu: ${result.totalMissing}\n` +
+          `Có đối chiếu: ${result.matchedMissing}\n` +
+          `Đã xác nhận: ${result.confirmed}\n` +
+          `Bỏ qua (không có đối chiếu): ${result.skipped}`
+      );
+
+      // Reload dữ liệu: summary, quét thừa, đối chiếu
+      await loadSummary();
+      await loadExtraScanned(extraPage);
+      await loadMissingMatches(missingPage);
+    } catch (err) {
+      alert(
+        "Không thể xác nhận hàng loạt: " +
+          (err.response?.data?.message || err.message)
+      );
+    } finally {
+      setConfirmAllLoading(false);
+    }
+  };
+
   const handleConfirmMatch = async (missingAssetId) => {
     if (
       !window.confirm(
@@ -767,6 +803,47 @@ function SheetDetail() {
                   Quét thừa (EPC không thuộc phiếu)
                 </div>
               </div>
+
+              {/* ✅ NÚT MỚI: Xác nhận tất cả */}
+              {/* {canCheck && (
+                <button
+                  onClick={handleConfirmMatchAll}
+                  disabled={
+                    confirmAllLoading ||
+                    missingLoading ||
+                    missingMatches.length === 0
+                  }
+                  className="px-4 py-2 bg-green-600 text-white rounded-lg text-sm font-semibold hover:bg-green-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+                >
+                  {confirmAllLoading ? (
+                    <>
+                      <svg
+                        className="animate-spin h-4 w-4"
+                        xmlns="http://www.w3.org/2000/svg"
+                        fill="none"
+                        viewBox="0 0 24 24"
+                      >
+                        <circle
+                          className="opacity-25"
+                          cx="12"
+                          cy="12"
+                          r="10"
+                          stroke="currentColor"
+                          strokeWidth="4"
+                        ></circle>
+                        <path
+                          className="opacity-75"
+                          fill="currentColor"
+                          d="M4 12a8 8 0 018-8v8z"
+                        ></path>
+                      </svg>
+                      <span>Đang xử lý...</span>
+                    </>
+                  ) : (
+                    "Xác nhận tất cả (có đối chiếu)"
+                  )}
+                </button>
+              )} */}
             </div>
             {/* <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 mt-2">
               <div className="bg-gradient-to-r from-slate-500 to-slate-600 rounded-xl p-4 text-white">
@@ -1293,6 +1370,23 @@ function SheetDetail() {
                   </span>
                 </p>
               </div>
+
+              {canCheck && (
+                <button
+                  onClick={handleConfirmMatchAll}
+                  disabled={
+                    confirmAllLoading ||
+                    missingLoading ||
+                    missingMatches.length === 0
+                  }
+                  className="px-4 py-2 bg-green-600 text-white rounded-lg text-sm font-semibold hover:bg-green-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                  title="Chỉ xác nhận những tài sản thiếu có đối chiếu (foundInSheets)"
+                >
+                  {confirmAllLoading
+                    ? "Đang xử lý..."
+                    : "Xác nhận tất cả (có đối chiếu)"}
+                </button>
+              )}
             </div>
 
             {/* Filters */}
