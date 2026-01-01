@@ -15,6 +15,14 @@ router.get(
   sheetController.getSheetSummary
 );
 
+// ✅ MỚI: Báo cáo theo phiếu (tổng tài sản trong phạm vi + breakdown theo nguồn kiểm kê)
+router.get(
+  "/:sheetId/report",
+  requireAuth,
+  requireRole("checker", "admin"),
+  sheetController.getSheetReport
+);
+
 // ✅ Danh sách tài sản thiếu trong phiếu (chưa kiểm kê)
 router.get(
   "/:sheetId/missing-assets",

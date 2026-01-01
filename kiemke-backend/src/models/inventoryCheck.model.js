@@ -27,6 +27,23 @@ const inventoryCheckSchema = new mongoose.Schema(
     note: {
       type: String,
     },
+
+    // ✅ Nguồn kiểm kê để phục vụ báo cáo
+    // manual: tích/check từ UI (web)
+    // scanner: quét EPC hàng loạt (batch-by-epc)
+    // reconcile: xác nhận từ đối chiếu tài sản thiếu (confirm-match / confirm-match-all)
+    sourceType: {
+      type: String,
+      enum: ["manual", "scanner", "reconcile"],
+      default: "manual",
+      index: true,
+    },
+
+    // ✅ Nếu là reconcile, lưu danh sách phiếu nguồn (sheetCode) để báo cáo
+    sourceSheetCodes: {
+      type: [String],
+      default: [],
+    },
   },
   {
     timestamps: true,

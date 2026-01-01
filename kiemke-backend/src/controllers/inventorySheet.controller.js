@@ -559,7 +559,11 @@ exports.getSheetAssetsGrouped = async (req, res) => {
     const checks = await InventoryCheck.find({
       sheetId: sheet._id,
       assetId: { $in: assetIds },
-    }).lean();
+    })
+      .select(
+        "assetId checked checkedBy checkedAt note sourceType sourceSheetCodes"
+      )
+      .lean();
 
     const checkMap = {};
     checks.forEach((c) => {
@@ -600,6 +604,94 @@ exports.getSheetAssetsGrouped = async (req, res) => {
     });
   } catch (err) {
     console.error("getSheetAssetsGrouped error:", err);
+    res.status(500).json({ message: "Server error" });
+  }
+};
+
+// ✅ MỚI: Báo cáo theo phiếu (tổng tài sản trong phạm vi + breakdown theo nguồn kiểm kê)
+exports.getSheetReport = async (req, res) => {
+  try {
+    const { sheetId } = req.params;
+
+    if (!mongoose.isValidObjectId(sheetId)) {
+      return res.status(400).json({ message: "sheetId không hợp lệ" });
+    }
+
+    const sheet = await InventorySheet.findById(sheetId);
+    if (!sheet || sheet.isDeleted) {
+      return res.status(404).json({ message: "Không tìm thấy phiếu kiểm kê" });
+    }
+
+    // Giữ nguyên logic phạm vi như các API khác: area OR department
+    const assetQuery = { $or: [] };
+
+    if (sheet.areas && sheet.areas.length > 0) {
+      assetQuery.$or.push({ area: { $in: sheet.areas } });
+    }
+    if (sheet.departments && sheet.departments.length > 0) {
+      assetQuery.$or.push({ departmentCode: { $in: sheet.departments } });
+    }
+
+    if (assetQuery.$or.length === 0) {
+      return res.json({
+        totalAssets: 0,
+        checkedTotal: 0,
+        uncheckedTotal: 0,
+        bySource: { manual: 0, scanner: 0, reconcile: 0 },
+      });
+    }
+
+    // Lấy danh sách assetId thuộc phiếu để tính total/unchecked chính xác
+    const assets = await Asset.find(assetQuery).select("_id").lean();
+    const assetIds = assets.map((a) => a._id);
+
+    if (assetIds.length === 0) {
+      return res.json({
+        totalAssets: 0,
+        checkedTotal: 0,
+        uncheckedTotal: 0,
+        bySource: { manual: 0, scanner: 0, reconcile: 0 },
+      });
+    }
+
+    const agg = await InventoryCheck.aggregate([
+      {
+        $match: {
+          sheetId: sheet._id,
+          assetId: { $in: assetIds },
+          checked: true,
+        },
+      },
+      {
+        $group: {
+          _id: "$sourceType",
+          count: { $sum: 1 },
+        },
+      },
+    ]);
+
+    const bySource = { manual: 0, scanner: 0, reconcile: 0 };
+    for (const row of agg) {
+      if (row._id === "manual") bySource.manual = row.count;
+      else if (row._id === "scanner") bySource.scanner = row.count;
+      else if (row._id === "reconcile") bySource.reconcile = row.count;
+      // Nếu dữ liệu cũ chưa có sourceType thì coi là manual
+      else if (!row._id || row._id === null) bySource.manual += row.count;
+    }
+
+    const checkedTotal =
+      bySource.manual + bySource.scanner + bySource.reconcile;
+    const totalAssets = assetIds.length;
+    const uncheckedTotal = Math.max(0, totalAssets - checkedTotal);
+
+    res.json({
+      totalAssets,
+      checkedTotal,
+      uncheckedTotal,
+      bySource,
+    });
+  } catch (err) {
+    console.error("getSheetReport error:", err);
     res.status(500).json({ message: "Server error" });
   }
 };
@@ -751,6 +843,23 @@ exports.exportSheetAssets = async (req, res) => {
         "Thời gian kiểm kê":
           check && check.checkedAt
             ? new Date(check.checkedAt).toLocaleString("vi-VN")
+            : "",
+        "Nguồn kiểm kê":
+          checked && check && check.sourceType
+            ? check.sourceType === "manual"
+              ? "Thủ công"
+              : check.sourceType === "scanner"
+              ? "Scanner"
+              : check.sourceType === "reconcile"
+              ? "Đối chiếu thiếu"
+              : check.sourceType
+            : "",
+        "Phiếu nguồn đối chiếu":
+          checked &&
+          check &&
+          check.sourceType === "reconcile" &&
+          check.sourceSheetCodes?.length
+            ? check.sourceSheetCodes.join(", ")
             : "",
         "Nguồn gốc/ghi chú": checked && check && check.note ? check.note : "",
       };
@@ -2062,6 +2171,10 @@ exports.confirmMatchAll = async (req, res) => {
             checked: true,
             checkedBy: req.user?.username || "system",
             checkedAt: now,
+            sourceType: "reconcile",
+            sourceSheetCodes: [...sourceSet]
+              .map((sid) => sourceSheetMap.get(sid)?.sheetCode || sid)
+              .filter(Boolean),
             note: matchNote,
           },
           { upsert: true, new: true, setDefaultsOnInsert: true }
@@ -2252,6 +2365,10 @@ exports.confirmMatch = async (req, res) => {
         checked: true,
         checkedBy: req.user?.username || "system",
         checkedAt: now,
+        sourceType: "reconcile",
+        sourceSheetCodes: sourceSheetsForNote
+          .map((s) => s.sheetCode)
+          .filter(Boolean),
         note: matchNote,
       },
       { upsert: true, new: true, setDefaultsOnInsert: true }

@@ -92,7 +92,16 @@ exports.updateCheck = async (req, res) => {
         checked,
         checkedBy: checked ? checkedBy : null,
         checkedAt: checked ? now : null,
+
+        // ✅ Báo cáo: nguồn kiểm kê
+        sourceType: checked ? "manual" : undefined,
+        sourceSheetCodes: checked ? [] : undefined,
+
+        // Khi uncheck thì xóa note và thông tin nguồn
         note: checked ? undefined : null,
+        ...(checked
+          ? {}
+          : { sourceType: null, sourceSheetCodes: [], note: null }),
       },
       { upsert: true, new: true, setDefaultsOnInsert: true }
     );
@@ -261,6 +270,9 @@ exports.batchCheckByEpc = async (req, res) => {
               checked,
               checkedBy: checked ? checkedBy : null,
               checkedAt: checked ? now : null,
+              sourceType: checked ? "scanner" : null,
+              sourceSheetCodes: [],
+              note: checked ? undefined : null,
             },
             { upsert: true, new: true, setDefaultsOnInsert: true }
           );
