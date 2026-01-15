@@ -14,10 +14,13 @@ export default function StockTaking() {
 
   const fetchStockTakings = async () => {
     try {
+      setLoading(true);
       const response = await api.get("/stock-taking");
-      setStockTakings(response.data.data || []);
+      const data = response.data?.data;
+      setStockTakings(Array.isArray(data) ? data : (data?.stockTakings || []));
     } catch (error) {
       console.error("Error fetching stock takings:", error);
+      setStockTakings([]);
     } finally {
       setLoading(false);
     }

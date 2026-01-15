@@ -14,10 +14,13 @@ export default function Reports() {
 
   const fetchReports = async () => {
     try {
+      setLoading(true);
       const response = await api.get("/reports");
-      setReports(response.data.data || []);
+      const data = response.data?.data;
+      setReports(Array.isArray(data) ? data : (data?.reports || []));
     } catch (error) {
       console.error("Error fetching reports:", error);
+      setReports([]);
     } finally {
       setLoading(false);
     }

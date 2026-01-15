@@ -36,10 +36,14 @@ export default function Warehouses() {
 
   const fetchWarehouses = async () => {
     try {
+      setLoading(true);
       const response = await api.get("/warehouses");
-      setWarehouses(response.data.data || []);
+      const data = response.data?.data;
+      // Backend có thể trả về array trực tiếp hoặc object với warehouses
+      setWarehouses(Array.isArray(data) ? data : data?.warehouses || []);
     } catch (error) {
       console.error("Error fetching warehouses:", error);
+      setWarehouses([]);
     } finally {
       setLoading(false);
     }
@@ -116,8 +120,7 @@ export default function Warehouses() {
       handleCloseModal();
       fetchWarehouses();
     } catch (error) {
-      const message =
-        error.response?.data?.message || "Có lỗi xảy ra";
+      const message = error.response?.data?.message || "Có lỗi xảy ra";
       alert(message);
     }
   };
@@ -156,9 +159,7 @@ export default function Warehouses() {
       render: (value) => (
         <span
           className={`px-2 py-1 rounded text-xs ${
-            value
-              ? "bg-green-100 text-green-800"
-              : "bg-red-100 text-red-800"
+            value ? "bg-green-100 text-green-800" : "bg-red-100 text-red-800"
           }`}
         >
           {value ? "Hoạt động" : "Không hoạt động"}
@@ -179,7 +180,10 @@ export default function Warehouses() {
     <div>
       <div className="flex justify-between items-center mb-6">
         <h1 className="text-2xl font-bold text-gray-900">Quản lý Kho</h1>
-        <Button onClick={() => handleOpenModal()} className="flex items-center gap-2">
+        <Button
+          onClick={() => handleOpenModal()}
+          className="flex items-center gap-2"
+        >
           <Plus className="w-4 h-4" />
           Thêm kho mới
         </Button>
@@ -237,9 +241,7 @@ export default function Warehouses() {
             label="Tên kho"
             name="name"
             value={formData.name}
-            onChange={(e) =>
-              setFormData({ ...formData, name: e.target.value })
-            }
+            onChange={(e) => setFormData({ ...formData, name: e.target.value })}
             error={errors.name}
             required
           />
@@ -248,9 +250,7 @@ export default function Warehouses() {
             label="Loại kho"
             name="type"
             value={formData.type}
-            onChange={(e) =>
-              setFormData({ ...formData, type: e.target.value })
-            }
+            onChange={(e) => setFormData({ ...formData, type: e.target.value })}
             options={WAREHOUSE_TYPES}
             error={errors.type}
             required
@@ -310,4 +310,3 @@ export default function Warehouses() {
     </div>
   );
 }
-

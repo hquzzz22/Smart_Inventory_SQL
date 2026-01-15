@@ -14,10 +14,20 @@ export default function GoodsReceipts() {
 
   const fetchReceipts = async () => {
     try {
+      setLoading(true);
       const response = await api.get("/goods-receipts");
-      setReceipts(response.data.data || []);
+      // Backend trả về { success: true, data: [...] } hoặc { success: true, data: { receipts: [...] } }
+      const data = response.data?.data;
+      if (Array.isArray(data)) {
+        setReceipts(data);
+      } else if (data?.receipts) {
+        setReceipts(data.receipts);
+      } else {
+        setReceipts([]);
+      }
     } catch (error) {
       console.error("Error fetching receipts:", error);
+      setReceipts([]);
     } finally {
       setLoading(false);
     }

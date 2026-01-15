@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../contexts/AuthContext";
 import Input from "../components/Input";
@@ -10,23 +10,36 @@ export default function Login() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
-  const { login } = useAuth();
+  const { login, isAuthenticated } = useAuth();
   const navigate = useNavigate();
+
+  // Điều hướng khi đăng nhập thành công
+  useEffect(() => {
+    if (isAuthenticated) {
+      navigate("/", { replace: true });
+    }
+  }, [isAuthenticated, navigate]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError("");
     setLoading(true);
 
-    const result = await login(username, password);
-
-    if (result.success) {
-      navigate("/");
-    } else {
-      setError(result.message || "Đăng nhập thất bại");
+    try {
+      const result = await login(username, password);
+      
+      if (result.success) {
+        // useEffect sẽ xử lý điều hướng khi isAuthenticated thay đổi
+        setLoading(false);
+      } else {
+        setError(result.message || "Đăng nhập thất bại");
+        setLoading(false);
+      }
+    } catch (err) {
+      console.error("Login error:", err);
+      setError("Có lỗi xảy ra khi đăng nhập. Vui lòng thử lại.");
+      setLoading(false);
     }
-
-    setLoading(false);
   };
 
   return (

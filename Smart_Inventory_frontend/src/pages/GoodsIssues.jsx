@@ -14,10 +14,13 @@ export default function GoodsIssues() {
 
   const fetchIssues = async () => {
     try {
+      setLoading(true);
       const response = await api.get("/goods-issues");
-      setIssues(response.data.data || []);
+      const data = response.data?.data;
+      setIssues(Array.isArray(data) ? data : (data?.issues || []));
     } catch (error) {
       console.error("Error fetching issues:", error);
+      setIssues([]);
     } finally {
       setLoading(false);
     }

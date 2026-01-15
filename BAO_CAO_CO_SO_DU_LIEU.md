@@ -947,7 +947,3 @@ Hệ thống quản lý kho thông minh được thiết kế với:
 Database được xây dựng trên MongoDB với Mongoose ODM, đảm bảo tính linh hoạt của NoSQL nhưng vẫn duy trì tính toàn vẹn dữ liệu như SQL thông qua validation và references.
 
 ---
-
-**Tài liệu được tạo bởi:** Hệ thống Smart Inventory  
-**Ngày tạo:** 2024  
-**Phiên bản:** 1.0

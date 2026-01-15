@@ -28,21 +28,22 @@ export default function Dashboard() {
       const [productsRes, warehousesRes, receiptsRes, issuesRes] =
         await Promise.all([
           api.get("/products?limit=1"),
-          api.get("/warehouses?limit=1"),
+          api.get("/warehouses"),
           api.get("/goods-receipts?limit=1"),
           api.get("/goods-issues?limit=1"),
         ]);
 
-      // Lấy tổng số từ response
-      const totalProducts = productsRes.data?.total || 0;
-      const totalWarehouses = warehousesRes.data?.total || 0;
-      const totalReceipts = receiptsRes.data?.total || 0;
-      const totalIssues = issuesRes.data?.total || 0;
+      // Backend trả về { success: true, data: { products, total, ... } }
+      const totalProducts = productsRes.data?.data?.total || productsRes.data?.data?.products?.length || 0;
+      const totalWarehouses = warehousesRes.data?.data?.length || warehousesRes.data?.data?.warehouses?.length || 0;
+      const totalReceipts = receiptsRes.data?.data?.total || receiptsRes.data?.data?.receipts?.length || 0;
+      const totalIssues = issuesRes.data?.data?.total || issuesRes.data?.data?.issues?.length || 0;
 
       // Lấy sản phẩm tồn kho thấp
-      const lowStockRes = await api.get("/products?minStock=1");
-      const lowStockProducts = lowStockRes.data?.data?.filter(
-        (p) => p.currentStock <= p.minStock
+      const lowStockRes = await api.get("/products");
+      const products = lowStockRes.data?.data?.products || lowStockRes.data?.data || [];
+      const lowStockProducts = products.filter(
+        (p) => (p.currentStock || 0) <= (p.minStock || 0) && p.minStock > 0
       ).length || 0;
 
       setStats({
@@ -54,6 +55,14 @@ export default function Dashboard() {
       });
     } catch (error) {
       console.error("Error fetching dashboard data:", error);
+      // Set default values on error
+      setStats({
+        totalProducts: 0,
+        totalWarehouses: 0,
+        totalReceipts: 0,
+        totalIssues: 0,
+        lowStockProducts: 0,
+      });
     } finally {
       setLoading(false);
     }

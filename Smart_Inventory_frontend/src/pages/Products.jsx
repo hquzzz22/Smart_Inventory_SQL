@@ -37,16 +37,27 @@ export default function Products() {
 
   const fetchData = async () => {
     try {
+      setLoading(true);
       const [productsRes, categoriesRes, warehousesRes] = await Promise.all([
         api.get("/products"),
         api.get("/categories"),
         api.get("/warehouses"),
       ]);
-      setProducts(productsRes.data.data || []);
-      setCategories(categoriesRes.data.data || []);
-      setWarehouses(warehousesRes.data.data || []);
+      
+      // Backend trả về { success: true, data: { products: [...], total: ... } }
+      const productsData = productsRes.data?.data;
+      setProducts(productsData?.products || productsData || []);
+      
+      const categoriesData = categoriesRes.data?.data;
+      setCategories(categoriesData?.categories || categoriesData || []);
+      
+      const warehousesData = warehousesRes.data?.data;
+      setWarehouses(warehousesData?.warehouses || warehousesData || []);
     } catch (error) {
       console.error("Error fetching data:", error);
+      setProducts([]);
+      setCategories([]);
+      setWarehouses([]);
     } finally {
       setLoading(false);
     }

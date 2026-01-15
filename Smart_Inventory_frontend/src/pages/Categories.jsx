@@ -26,10 +26,13 @@ export default function Categories() {
 
   const fetchCategories = async () => {
     try {
+      setLoading(true);
       const response = await api.get("/categories");
-      setCategories(response.data.data || []);
+      const data = response.data?.data;
+      setCategories(Array.isArray(data) ? data : (data?.categories || []));
     } catch (error) {
       console.error("Error fetching categories:", error);
+      setCategories([]);
     } finally {
       setLoading(false);
     }

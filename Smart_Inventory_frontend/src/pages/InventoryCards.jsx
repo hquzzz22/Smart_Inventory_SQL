@@ -12,10 +12,13 @@ export default function InventoryCards() {
 
   const fetchCards = async () => {
     try {
+      setLoading(true);
       const response = await api.get("/inventory-cards");
-      setCards(response.data.data || []);
+      const data = response.data?.data;
+      setCards(Array.isArray(data) ? data : (data?.cards || []));
     } catch (error) {
       console.error("Error fetching cards:", error);
+      setCards([]);
     } finally {
       setLoading(false);
     }
