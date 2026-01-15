@@ -1,70 +1,100 @@
 const express = require("express");
 const cors = require("cors");
-const assetRoutes = require("./routes/asset.routes");
-const authRoutes = require("./routes/auth.routes");
-const userRoutes = require("./routes/user.routes");
-const inventorySheetRoutes = require("./routes/inventorySheet.routes");
-const inventoryCheckRoutes = require("./routes/inventoryCheck.routes");
-const importRoutes = require("./routes/import.routes"); // ✅ MỚI
-const auditLogRoutes = require("./routes/auditLog.routes"); // ✅ MỚI
+const helmet = require("helmet");
+const morgan = require("morgan");
+const rateLimit = require("express-rate-limit");
+const { errorHandler, notFound } = require("./middleware/errorHandler");
 
 const app = express();
 
-// Cấu hình CORS - chỉ cho phép frontend và Android app
+// Security Middleware
+app.use(
+  helmet({
+    crossOriginResourcePolicy: { policy: "cross-origin" },
+    crossOriginEmbedderPolicy: false,
+  })
+);
+
+// CORS Configuration
 const allowedOrigins = [
-  // Frontend React (development)
-  "http://localhost:5173",
   "http://localhost:3000",
+  "http://localhost:5173",
   "http://localhost:5174",
-  // Frontend React (production) - thay đổi URL này theo domain thực tế của bạn
-  process.env.FRONTEND_URL || "http://localhost:5173",
-  // Android app không cần CORS (native app), nhưng có thể thêm nếu cần
-].filter(Boolean); // Loại bỏ các giá trị null/undefined
+  process.env.CLIENT_URL,
+].filter(Boolean);
 
-const corsOptions = {
-  origin: function (origin, callback) {
-    // Cho phép requests không có origin (như mobile apps, Postman, curl)
-    if (!origin) {
-      return callback(null, true);
-    }
+app.use(
+  cors({
+    origin: function (origin, callback) {
+      // Cho phép requests không có origin (mobile apps, Postman, etc.)
+      if (!origin) return callback(null, true);
 
-    // Loại bỏ dấu "/" ở cuối nếu có (để đảm bảo matching chính xác)
-    const normalizedOrigin = origin.replace(/\/$/, "");
+      // Cho phép các origins trong danh sách
+      if (allowedOrigins.indexOf(origin) !== -1) {
+        callback(null, true);
+      } else {
+        // Trong development, cho phép tất cả origins
+        if (process.env.NODE_ENV === "development") {
+          callback(null, true);
+        } else {
+          callback(new Error("Not allowed by CORS"));
+        }
+      }
+    },
+    credentials: true,
+    methods: ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization"],
+  })
+);
 
-    // Kiểm tra xem origin có trong whitelist không
-    const isAllowed = allowedOrigins.some((allowed) => {
-      const normalizedAllowed = allowed.replace(/\/$/, "");
-      return normalizedOrigin === normalizedAllowed;
-    });
+// Body Parser Middleware
+app.use(express.json({ limit: "10mb" }));
+app.use(express.urlencoded({ extended: true, limit: "10mb" }));
 
-    if (isAllowed) {
-      callback(null, true);
-    } else {
-      console.warn(`CORS blocked origin: ${origin}`);
-      callback(new Error("Not allowed by CORS"));
-    }
-  },
-  credentials: true, // Cho phép gửi cookies/credentials
-  methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-  allowedHeaders: ["Content-Type", "Authorization"],
-};
+// Logging Middleware
+if (process.env.NODE_ENV === "development") {
+  app.use(morgan("dev"));
+} else {
+  app.use(morgan("combined"));
+}
 
-// Middleware
-app.use(cors(corsOptions));
-app.use(express.json());
+// Rate Limiting
+const limiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 phút
+  max: 100, // Giới hạn 100 requests
+  message: "Quá nhiều yêu cầu từ IP này, vui lòng thử lại sau.",
+});
+app.use("/api", limiter);
 
-// Route test
-app.get("/api/health", (req, res) => {
-  res.json({ status: "ok", message: "Backend is running" });
+// Health Check Endpoint
+app.get("/health", (req, res) => {
+  res.status(200).json({
+    success: true,
+    message: "Server đang hoạt động bình thường",
+    timestamp: new Date().toISOString(),
+    environment: process.env.NODE_ENV,
+  });
 });
 
-// Routes chính
-app.use("/api/auth", authRoutes);
-app.use("/api/users", userRoutes);
-app.use("/api/assets", assetRoutes);
-app.use("/api/inventory-sheets", inventorySheetRoutes);
-app.use("/api/inventory-checks", inventoryCheckRoutes);
-app.use("/api/import", importRoutes); // ✅ MỚI
-app.use("/api/audit-logs", auditLogRoutes); // ✅ MỚI
+// API Routes
+app.use("/api/auth", require("./routes/authRoutes"));
+app.use("/api/users", require("./routes/userRoutes"));
+app.use("/api/warehouses", require("./routes/warehouseRoutes"));
+app.use("/api/categories", require("./routes/categoryRoutes"));
+app.use("/api/products", require("./routes/productRoutes"));
+app.use("/api/suppliers", require("./routes/supplierRoutes"));
+app.use("/api/agents", require("./routes/agentRoutes"));
+app.use("/api/purchase-orders", require("./routes/purchaseOrderRoutes"));
+app.use("/api/goods-receipts", require("./routes/goodsReceiptRoutes"));
+app.use("/api/goods-issues", require("./routes/goodsIssueRoutes"));
+app.use("/api/inventory", require("./routes/inventoryRoutes"));
+app.use("/api/stock-taking", require("./routes/stockTakingRoutes"));
+app.use("/api/reports", require("./routes/reportRoutes"));
+
+// 404 Handler - phải đặt trước error handler
+app.use(notFound);
+
+// Error Handler Middleware - phải đặt cuối cùng
+app.use(errorHandler);
 
 module.exports = app;
