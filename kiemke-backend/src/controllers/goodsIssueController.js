@@ -24,6 +24,7 @@ const getAll = asyncHandler(async (req, res) => {
   const issues = await GoodsIssue.find(query)
     .populate("warehouse", "name code")
     .populate("agent", "name code")
+    .populate("productionOrder", "code workshop")
     .limit(limit * 1)
     .skip((page - 1) * limit)
     .sort({ createdAt: -1 });
@@ -41,6 +42,7 @@ const getById = asyncHandler(async (req, res) => {
   const issue = await GoodsIssue.findById(req.params.id)
     .populate("warehouse", "name code")
     .populate("agent", "name code")
+    .populate("productionOrder", "code workshop")
     .populate("items.product", "name code unit");
   if (!issue) {
     return errorResponse(
@@ -88,6 +90,14 @@ const create = asyncHandler(async (req, res) => {
           HTTP_STATUS.BAD_REQUEST
         );
       }
+      // Kho thành phẩm không xuất theo lệnh sản xuất
+      if (req.body.issueType === "PRODUCTION") {
+        return errorResponse(
+          res,
+          "Kho thành phẩm chỉ xuất theo lệnh phòng kinh doanh, không xuất theo lệnh sản xuất",
+          HTTP_STATUS.BAD_REQUEST
+        );
+      }
     } else {
       // Kho nguyên liệu, nhiên liệu, phụ tùng - SUPPLY hoặc MANAGER được tạo phiếu (xuất theo lệnh sản xuất ban giám đốc)
       if (
@@ -101,7 +111,7 @@ const create = asyncHandler(async (req, res) => {
           HTTP_STATUS.FORBIDDEN
         );
       }
-      // Kho nguyên liệu/nhiên liệu xuất theo lệnh sản xuất ban giám đốc
+      // Kho nguyên liệu/nhiên liệu/phụ tùng xuất theo lệnh sản xuất ban giám đốc
       if (req.body.issueType === "PRODUCTION" && !req.body.productionOrder) {
         return errorResponse(
           res,
@@ -127,6 +137,14 @@ const create = asyncHandler(async (req, res) => {
           return errorResponse(
             res,
             "Lệnh sản xuất phải được duyệt trước khi tạo phiếu xuất",
+            HTTP_STATUS.BAD_REQUEST
+          );
+        }
+        // Đảm bảo warehouse trong lệnh sản xuất khớp với warehouse trong phiếu xuất
+        if (productionOrder.warehouse.toString() !== warehouse._id.toString()) {
+          return errorResponse(
+            res,
+            "Kho trong lệnh sản xuất không khớp với kho trong phiếu xuất",
             HTTP_STATUS.BAD_REQUEST
           );
         }

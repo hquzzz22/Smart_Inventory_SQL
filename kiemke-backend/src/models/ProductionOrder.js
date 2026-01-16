@@ -10,7 +10,7 @@ const productionOrderSchema = new mongoose.Schema(
       trim: true,
       uppercase: true,
     },
-    // Kho cần xuất nguyên liệu/nhiên liệu
+    // Kho nguyên liệu/nhiên liệu/phụ tùng (kho sẽ xuất nguyên liệu để phục vụ sản xuất các thành phẩm)
     warehouse: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Warehouse",
@@ -45,8 +45,8 @@ const productionOrderSchema = new mongoose.Schema(
       type: Date,
       required: [true, "Vui lòng nhập ngày dự kiến xuất hàng"],
     },
-    // Danh sách nguyên liệu/nhiên liệu cần xuất
-    items: [
+    // Danh sách thành phẩm sẽ được sản xuất (để nhập vào kho thành phẩm)
+    finishedProducts: [
       {
         product: {
           type: mongoose.Schema.Types.ObjectId,
@@ -119,9 +119,9 @@ productionOrderSchema.index({ workshop: 1 });
 
 // Xử lý dữ liệu trước khi save
 productionOrderSchema.pre("save", async function () {
-  // Tính tổng tiền
-  if (this.items && this.items.length > 0) {
-    this.totalAmount = this.items.reduce((total, item) => {
+  // Tính tổng tiền từ danh sách thành phẩm
+  if (this.finishedProducts && this.finishedProducts.length > 0) {
+    this.totalAmount = this.finishedProducts.reduce((total, item) => {
       // Đảm bảo amount được tính nếu chưa có
       if (!item.amount && item.quantity && item.price) {
         item.amount = item.quantity * item.price;

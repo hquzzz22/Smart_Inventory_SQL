@@ -403,12 +403,12 @@ productionOrderValidation.create = [
   body("expectedDate")
     .isISO8601()
     .withMessage("Ngày dự kiến xuất hàng không hợp lệ"),
-  body("items").isArray({ min: 1 }).withMessage("Phải có ít nhất 1 mặt hàng"),
-  body("items.*.product").isMongoId().withMessage("ID sản phẩm không hợp lệ"),
-  body("items.*.quantity")
+  body("finishedProducts").isArray({ min: 1 }).withMessage("Phải có ít nhất 1 thành phẩm"),
+  body("finishedProducts.*.product").isMongoId().withMessage("ID thành phẩm không hợp lệ"),
+  body("finishedProducts.*.quantity")
     .isFloat({ min: 0.01 })
     .withMessage("Số lượng phải lớn hơn 0"),
-  body("items.*.price")
+  body("finishedProducts.*.price")
     .isFloat({ min: 0 })
     .withMessage("Đơn giá phải lớn hơn hoặc bằng 0"),
 ];

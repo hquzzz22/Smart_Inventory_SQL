@@ -34,7 +34,7 @@ export default function ProductionOrders() {
     receiverPhone: "",
     orderDate: new Date().toISOString().split("T")[0],
     expectedDate: "",
-    items: [],
+    finishedProducts: [],
     status: "DRAFT",
     note: "",
   });
@@ -58,19 +58,25 @@ export default function ProductionOrders() {
         Array.isArray(ordersData) ? ordersData : ordersData?.orders || []
       );
 
-      const productsData = productsRes.data?.data;
-      setProducts(
-        Array.isArray(productsData)
-          ? productsData
-          : productsData?.products || []
-      );
-
       const warehousesData = warehousesRes.data?.data;
-      setWarehouses(
-        Array.isArray(warehousesData)
-          ? warehousesData
-          : warehousesData?.warehouses || []
-      );
+      const allWarehouses = Array.isArray(warehousesData)
+        ? warehousesData
+        : warehousesData?.warehouses || [];
+      setWarehouses(allWarehouses);
+
+      const productsData = productsRes.data?.data;
+      const allProducts = Array.isArray(productsData)
+        ? productsData
+        : productsData?.products || [];
+
+      // Chỉ lấy sản phẩm thuộc kho thành phẩm
+      // Backend đã populate warehouse với type, nên có thể filter trực tiếp
+      const filteredProducts = allProducts.filter((p) => {
+        const warehouse = p.warehouse;
+        return warehouse && warehouse.type === "THANH_PHAM";
+      });
+
+      setProducts(filteredProducts);
     } catch (error) {
       console.error("Error fetching data:", error);
     } finally {
@@ -94,8 +100,8 @@ export default function ProductionOrders() {
         expectedDate: order.expectedDate
           ? new Date(order.expectedDate).toISOString().split("T")[0]
           : "",
-        items: order.items
-          ? order.items.map((item) => ({
+        finishedProducts: order.finishedProducts
+          ? order.finishedProducts.map((item) => ({
               product: item.product?._id || item.product || "",
               quantity: item.quantity || 0,
               price: item.price || 0,
@@ -117,7 +123,7 @@ export default function ProductionOrders() {
         receiverPhone: "",
         orderDate: new Date().toISOString().split("T")[0],
         expectedDate: "",
-        items: [],
+        finishedProducts: [],
         status: "DRAFT",
         note: "",
       });
@@ -138,18 +144,18 @@ export default function ProductionOrders() {
       receiverPhone: "",
       orderDate: new Date().toISOString().split("T")[0],
       expectedDate: "",
-      items: [],
+      finishedProducts: [],
       status: "DRAFT",
       note: "",
     });
     setErrors({});
   };
 
-  const addItem = () => {
+  const addFinishedProduct = () => {
     setFormData({
       ...formData,
-      items: [
-        ...formData.items,
+      finishedProducts: [
+        ...formData.finishedProducts,
         {
           product: "",
           quantity: 0,
@@ -161,28 +167,28 @@ export default function ProductionOrders() {
     });
   };
 
-  const removeItem = (index) => {
-    const newItems = formData.items.filter((_, i) => i !== index);
-    setFormData({ ...formData, items: newItems });
+  const removeFinishedProduct = (index) => {
+    const newProducts = formData.finishedProducts.filter((_, i) => i !== index);
+    setFormData({ ...formData, finishedProducts: newProducts });
   };
 
-  const updateItem = (index, field, value) => {
-    const newItems = [...formData.items];
-    newItems[index] = {
-      ...newItems[index],
+  const updateFinishedProduct = (index, field, value) => {
+    const newProducts = [...formData.finishedProducts];
+    newProducts[index] = {
+      ...newProducts[index],
       [field]: value,
     };
 
     // Tự động tính amount khi quantity hoặc price thay đổi
     if (field === "quantity" || field === "price") {
       const quantity =
-        field === "quantity" ? parseFloat(value) : newItems[index].quantity;
+        field === "quantity" ? parseFloat(value) : newProducts[index].quantity;
       const price =
-        field === "price" ? parseFloat(value) : newItems[index].price;
-      newItems[index].amount = (quantity || 0) * (price || 0);
+        field === "price" ? parseFloat(value) : newProducts[index].price;
+      newProducts[index].amount = (quantity || 0) * (price || 0);
     }
 
-    setFormData({ ...formData, items: newItems });
+    setFormData({ ...formData, finishedProducts: newProducts });
   };
 
   const validateForm = () => {
@@ -193,7 +199,7 @@ export default function ProductionOrders() {
     }
 
     if (!formData.warehouse) {
-      newErrors.warehouse = "Kho xuất là bắt buộc";
+      newErrors.warehouse = "Kho xuất nguyên liệu là bắt buộc";
     }
 
     if (!formData.workshop.trim()) {
@@ -208,18 +214,19 @@ export default function ProductionOrders() {
       newErrors.expectedDate = "Ngày dự kiến xuất hàng là bắt buộc";
     }
 
-    if (!formData.items || formData.items.length === 0) {
-      newErrors.items = "Phải có ít nhất 1 mặt hàng";
+    if (!formData.finishedProducts || formData.finishedProducts.length === 0) {
+      newErrors.finishedProducts = "Phải có ít nhất 1 thành phẩm";
     } else {
-      formData.items.forEach((item, index) => {
+      formData.finishedProducts.forEach((item, index) => {
         if (!item.product) {
-          newErrors[`items.${index}.product`] = "Vui lòng chọn sản phẩm";
+          newErrors[`finishedProducts.${index}.product`] = "Vui lòng chọn thành phẩm";
         }
         if (!item.quantity || item.quantity <= 0) {
-          newErrors[`items.${index}.quantity`] = "Số lượng phải lớn hơn 0";
+          newErrors[`finishedProducts.${index}.quantity`] = "Số lượng phải lớn hơn 0";
         }
         if (item.price < 0) {
-          newErrors[`items.${index}.price`] = "Đơn giá phải lớn hơn hoặc bằng 0";
+          newErrors[`finishedProducts.${index}.price`] =
+            "Đơn giá phải lớn hơn hoặc bằng 0";
         }
       });
     }
@@ -242,7 +249,7 @@ export default function ProductionOrders() {
         receiverPhone: formData.receiverPhone.trim() || undefined,
         orderDate: formData.orderDate,
         expectedDate: formData.expectedDate,
-        items: formData.items.map((item) => ({
+        finishedProducts: formData.finishedProducts.map((item) => ({
           product: item.product,
           quantity: Number(item.quantity),
           price: Number(item.price),
@@ -279,10 +286,7 @@ export default function ProductionOrders() {
   };
 
   const handleApprove = async (id) => {
-    if (
-      !confirm("Bạn có chắc chắn muốn duyệt lệnh sản xuất này?")
-    )
-      return;
+    if (!confirm("Bạn có chắc chắn muốn duyệt lệnh sản xuất này?")) return;
 
     try {
       await api.post(`/production-orders/${id}/approve`);
@@ -293,7 +297,7 @@ export default function ProductionOrders() {
   };
 
   const getTotalAmount = () => {
-    return formData.items.reduce((sum, item) => sum + (item.amount || 0), 0);
+    return formData.finishedProducts.reduce((sum, item) => sum + (item.amount || 0), 0);
   };
 
   // Lọc kho chỉ hiển thị kho nguyên liệu, nhiên liệu, phụ tùng
@@ -362,9 +366,11 @@ export default function ProductionOrders() {
     );
   }
 
-  const canApprove =
-    user?.role === "DIRECTOR" || user?.role === "ADMIN";
-  const canEdit = user?.role === "SUPPLY" || user?.role === "MANAGER" || user?.role === "ADMIN";
+  const canApprove = user?.role === "DIRECTOR" || user?.role === "ADMIN";
+  const canEdit =
+    user?.role === "SUPPLY" ||
+    user?.role === "MANAGER" ||
+    user?.role === "ADMIN";
 
   return (
     <div>
@@ -436,9 +442,7 @@ export default function ProductionOrders() {
         isOpen={isModalOpen}
         onClose={handleCloseModal}
         title={
-          editingOrder
-            ? "Chỉnh sửa lệnh sản xuất"
-            : "Tạo lệnh sản xuất mới"
+          editingOrder ? "Chỉnh sửa lệnh sản xuất" : "Tạo lệnh sản xuất mới"
         }
         size="xl"
       >
@@ -466,14 +470,14 @@ export default function ProductionOrders() {
               />
 
               <Select
-                label="Kho xuất"
+                label="Kho xuất nguyên liệu"
                 name="warehouse"
                 value={formData.warehouse}
                 onChange={(e) =>
                   setFormData({ ...formData, warehouse: e.target.value })
                 }
                 options={[
-                  { value: "", label: "Chọn kho xuất" },
+                  { value: "", label: "Chọn kho xuất nguyên liệu" },
                   ...filteredWarehouses.map((w) => ({
                     value: w._id,
                     label: `${w.code} - ${w.name}`,
@@ -570,40 +574,42 @@ export default function ProductionOrders() {
             </div>
           </div>
 
-          {/* Danh sách mặt hàng */}
+          {/* Danh sách thành phẩm */}
           <div className="border-b pb-4">
             <div className="flex justify-between items-center mb-3">
               <h3 className="text-lg font-semibold text-gray-900">
-                Danh sách nguyên liệu/nhiên liệu
+                Danh sách thành phẩm
               </h3>
-              <Button type="button" onClick={addItem} variant="outline" size="sm">
+              <Button
+                type="button"
+                onClick={addFinishedProduct}
+                variant="outline"
+                size="sm"
+              >
                 <Plus className="w-4 h-4 mr-1" />
-                Thêm mặt hàng
+                Thêm thành phẩm
               </Button>
             </div>
 
-            {errors.items && (
-              <p className="text-sm text-red-600 mb-2">{errors.items}</p>
+            {errors.finishedProducts && (
+              <p className="text-sm text-red-600 mb-2">{errors.finishedProducts}</p>
             )}
 
-            {formData.items.length === 0 ? (
+            {formData.finishedProducts.length === 0 ? (
               <p className="text-gray-500 text-sm">
-                Chưa có mặt hàng nào. Vui lòng thêm mặt hàng.
+                Chưa có thành phẩm nào. Vui lòng thêm thành phẩm.
               </p>
             ) : (
               <div className="space-y-3">
-                {formData.items.map((item, index) => (
-                  <div
-                    key={index}
-                    className="border rounded-lg p-4 bg-gray-50"
-                  >
+                {formData.finishedProducts.map((item, index) => (
+                  <div key={index} className="border rounded-lg p-4 bg-gray-50">
                     <div className="flex justify-between items-start mb-3">
                       <span className="font-medium text-gray-700">
-                        Mặt hàng {index + 1}
+                        Thành phẩm {index + 1}
                       </span>
                       <button
                         type="button"
-                        onClick={() => removeItem(index)}
+                        onClick={() => removeFinishedProduct(index)}
                         className="text-red-600 hover:text-red-800"
                       >
                         <X className="w-4 h-4" />
@@ -612,20 +618,20 @@ export default function ProductionOrders() {
 
                     <div className="grid grid-cols-2 gap-4">
                       <Select
-                        label="Sản phẩm"
+                        label="Thành phẩm"
                         name={`product-${index}`}
                         value={item.product}
                         onChange={(e) =>
-                          updateItem(index, "product", e.target.value)
+                          updateFinishedProduct(index, "product", e.target.value)
                         }
                         options={[
-                          { value: "", label: "Chọn sản phẩm" },
+                          { value: "", label: "Chọn thành phẩm" },
                           ...products.map((p) => ({
                             value: p._id,
                             label: `${p.code} - ${p.name}`,
                           })),
                         ]}
-                        error={errors[`items.${index}.product`]}
+                        error={errors[`finishedProducts.${index}.product`]}
                         required
                       />
 
@@ -637,9 +643,9 @@ export default function ProductionOrders() {
                           min="1"
                           value={item.quantity}
                           onChange={(e) =>
-                            updateItem(index, "quantity", e.target.value)
+                            updateFinishedProduct(index, "quantity", e.target.value)
                           }
-                          error={errors[`items.${index}.quantity`]}
+                          error={errors[`finishedProducts.${index}.quantity`]}
                           required
                         />
 
@@ -651,9 +657,9 @@ export default function ProductionOrders() {
                           step="0.01"
                           value={item.price}
                           onChange={(e) =>
-                            updateItem(index, "price", e.target.value)
+                            updateFinishedProduct(index, "price", e.target.value)
                           }
-                          error={errors[`items.${index}.price`]}
+                          error={errors[`finishedProducts.${index}.price`]}
                           required
                         />
                       </div>
@@ -674,7 +680,7 @@ export default function ProductionOrders() {
                         name={`note-${index}`}
                         value={item.note}
                         onChange={(e) =>
-                          updateItem(index, "note", e.target.value)
+                          updateFinishedProduct(index, "note", e.target.value)
                         }
                         placeholder="Ghi chú (tùy chọn)"
                       />

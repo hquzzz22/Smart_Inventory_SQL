@@ -13,7 +13,9 @@ export default function GoodsReceipts() {
   const [suppliers, setSuppliers] = useState([]);
   const [products, setProducts] = useState([]);
   const [purchaseOrders, setPurchaseOrders] = useState([]);
+  const [productionOrders, setProductionOrders] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingReceipt, setEditingReceipt] = useState(null);
   const [formData, setFormData] = useState({
@@ -24,6 +26,7 @@ export default function GoodsReceipts() {
     supplier: "",
     workshop: "",
     purchaseOrder: "",
+    productionOrder: "",
     deliveryPerson: "",
     deliveryUnit: "",
     contractNumber: "",
@@ -48,14 +51,21 @@ export default function GoodsReceipts() {
   const fetchData = async () => {
     try {
       setLoading(true);
-      const [receiptsRes, warehousesRes, suppliersRes, productsRes, ordersRes] =
-        await Promise.all([
-          api.get("/goods-receipts"),
-          api.get("/warehouses"),
-          api.get("/suppliers"),
-          api.get("/products"),
-          api.get("/purchase-orders"),
-        ]);
+      const [
+        receiptsRes,
+        warehousesRes,
+        suppliersRes,
+        productsRes,
+        ordersRes,
+        productionOrdersRes,
+      ] = await Promise.all([
+        api.get("/goods-receipts"),
+        api.get("/warehouses"),
+        api.get("/suppliers"),
+        api.get("/products"),
+        api.get("/purchase-orders"),
+        api.get("/production-orders?status=APPROVED"),
+      ]);
 
       const receiptsData = receiptsRes.data?.data;
       setReceipts(
@@ -82,6 +92,13 @@ export default function GoodsReceipts() {
         (order) => order.status !== "CANCELLED"
       );
       setPurchaseOrders(availableOrders);
+
+      // Lấy lệnh sản xuất đã duyệt
+      const productionOrdersData = productionOrdersRes.data?.data;
+      const allProductionOrders = Array.isArray(productionOrdersData)
+        ? productionOrdersData
+        : productionOrdersData?.orders || [];
+      setProductionOrders(allProductionOrders);
     } catch (error) {
       console.error("Error fetching data:", error);
     } finally {
@@ -103,6 +120,8 @@ export default function GoodsReceipts() {
         workshop: receipt.workshop || "",
         purchaseOrder:
           receipt.purchaseOrder?._id || receipt.purchaseOrder || "",
+        productionOrder:
+          receipt.productionOrder?._id || receipt.productionOrder || "",
         deliveryPerson: receipt.deliveryPerson || "",
         deliveryUnit: receipt.deliveryUnit || "",
         contractNumber: receipt.contractNumber || "",
@@ -125,6 +144,7 @@ export default function GoodsReceipts() {
         supplier: "",
         workshop: "",
         purchaseOrder: "",
+        productionOrder: "",
         deliveryPerson: "",
         deliveryUnit: "",
         contractNumber: "",
@@ -242,12 +262,31 @@ export default function GoodsReceipts() {
     }
 
     setErrors(newErrors);
-    return Object.keys(newErrors).length === 0;
+    
+    // Log lỗi để debug
+    if (Object.keys(newErrors).length > 0) {
+      console.log("Validation errors:", newErrors);
+    }
+    
+    return { isValid: Object.keys(newErrors).length === 0, errors: newErrors };
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!validateForm()) return;
+    
+    // Validate form
+    const validation = validateForm();
+    if (!validation.isValid) {
+      const errorMessages = Object.values(validation.errors).filter(Boolean);
+      if (errorMessages.length > 0) {
+        alert("Vui lòng kiểm tra lại thông tin:\n" + errorMessages.join("\n"));
+      } else {
+        alert("Vui lòng kiểm tra lại thông tin đã nhập");
+      }
+      return;
+    }
+
+    setSubmitting(true);
 
     try {
       const payload = {
@@ -262,21 +301,43 @@ export default function GoodsReceipts() {
         delete payload.factoryInspection;
         delete payload.factoryInspector;
         delete payload.factoryInspectionDate;
+        delete payload.productionOrder;
       } else {
         delete payload.supplier;
         delete payload.purchaseOrder;
+        // productionOrder chỉ có khi nhập từ phân xưởng vào kho thành phẩm
+        if (!formData.productionOrder) {
+          delete payload.productionOrder;
+        }
       }
 
+      console.log("Submitting payload:", payload);
+
       if (editingReceipt) {
-        await api.put(`/goods-receipts/${editingReceipt._id}`, payload);
+        const response = await api.put(`/goods-receipts/${editingReceipt._id}`, payload);
+        console.log("Update response:", response);
+        alert("Cập nhật phiếu nhập thành công!");
       } else {
-        await api.post("/goods-receipts", payload);
+        const response = await api.post("/goods-receipts", payload);
+        console.log("Create response:", response);
+        alert("Tạo phiếu nhập thành công!");
       }
 
       handleCloseModal();
       fetchData();
     } catch (error) {
-      alert(error.response?.data?.message || "Có lỗi xảy ra");
+      console.error("Error submitting goods receipt:", error);
+      console.error("Error response:", error.response);
+      const errorMessage = 
+        error.response?.data?.message || 
+        (error.response?.data?.errors && Array.isArray(error.response.data.errors) 
+          ? error.response.data.errors.map(e => e.message || e.msg).join(", ")
+          : null) ||
+        error.message ||
+        "Có lỗi xảy ra khi tạo phiếu nhập";
+      alert(errorMessage);
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -641,6 +702,99 @@ export default function GoodsReceipts() {
                 placeholder="Nhập tên phân xưởng"
               />
 
+              {/* Lệnh sản xuất cho kho thành phẩm nhập từ phân xưởng */}
+              {isFinishedProductWarehouse && (
+                <div className="mt-4">
+                  <Select
+                    label="Lệnh sản xuất"
+                    name="productionOrder"
+                    value={formData.productionOrder}
+                    onChange={(e) => {
+                      const selectedOrderId = e.target.value;
+                      const selectedOrder = productionOrders.find(
+                        (po) => po._id === selectedOrderId
+                      );
+
+                      if (selectedOrder) {
+                        // Cảnh báo nếu đã có sản phẩm trong form
+                        if (formData.items.length > 0) {
+                          if (
+                            !confirm(
+                              "Bạn đã có sản phẩm trong phiếu nhập. Chọn lệnh sản xuất sẽ thay thế danh sách sản phẩm hiện tại. Bạn có muốn tiếp tục?"
+                            )
+                          ) {
+                            return; // Không làm gì nếu người dùng hủy
+                          }
+                        }
+
+                        // Tự động điền thông tin từ lệnh sản xuất
+                        setFormData({
+                          ...formData,
+                          productionOrder: selectedOrderId,
+                          // Điền phân xưởng từ lệnh sản xuất
+                          workshop: selectedOrder.workshop || formData.workshop,
+                          // Điền danh sách thành phẩm từ lệnh sản xuất
+                          items: selectedOrder.finishedProducts
+                            ? selectedOrder.finishedProducts.map((item) => ({
+                                product:
+                                  item.product?._id || item.product || "",
+                                quantity: item.quantity || 0,
+                                price: item.price || 0,
+                                amount:
+                                  item.amount ||
+                                  (item.quantity || 0) * (item.price || 0),
+                                note: item.note || "",
+                              }))
+                            : formData.items,
+                        });
+
+                        // Thông báo
+                        if (
+                          selectedOrder.finishedProducts &&
+                          selectedOrder.finishedProducts.length > 0
+                        ) {
+                          alert(
+                            `Đã tự động điền ${selectedOrder.finishedProducts.length} thành phẩm từ lệnh sản xuất ${selectedOrder.code}`
+                          );
+                        } else {
+                          alert(
+                            `Đã chọn lệnh sản xuất ${selectedOrder.code}. Lệnh sản xuất này chưa có danh sách thành phẩm.`
+                          );
+                        }
+                      } else {
+                        // Nếu bỏ chọn, giữ nguyên các trường khác
+                        setFormData({
+                          ...formData,
+                          productionOrder: "",
+                        });
+                      }
+                    }}
+                    options={[
+                      { value: "", label: "Chọn lệnh sản xuất (tùy chọn)" },
+                      ...productionOrders
+                        .filter((po) => {
+                          // Chỉ hiển thị lệnh sản xuất đã duyệt và có thể đã hoàn thành
+                          return (
+                            po.status === "APPROVED" ||
+                            po.status === "COMPLETED"
+                          );
+                        })
+                        .map((po) => ({
+                          value: po._id,
+                          label: `${po.code} - ${po.workshop} (${
+                            po.orderDate
+                              ? new Date(po.orderDate).toLocaleDateString(
+                                  "vi-VN"
+                                )
+                              : ""
+                          })`,
+                        })),
+                    ]}
+                    placeholder="Chọn lệnh sản xuất (tùy chọn)"
+                  />
+                </div>
+              )}
+
               {/* Kiểm tra nhà máy cho kho thành phẩm */}
               {isFinishedProductWarehouse && (
                 <div className="mt-4 p-4 bg-blue-50 rounded-lg">
@@ -789,7 +943,7 @@ export default function GoodsReceipts() {
                 >
                   Thêm
                 </Button>
-              </div>
+      </div>
             </div>
 
             {formData.items.length > 0 && (
@@ -882,11 +1036,24 @@ export default function GoodsReceipts() {
           />
 
           <div className="flex justify-end gap-3 pt-4">
-            <Button type="button" variant="outline" onClick={handleCloseModal}>
+            <Button 
+              type="button" 
+              variant="outline" 
+              onClick={handleCloseModal}
+              disabled={submitting}
+            >
               Hủy
             </Button>
-            <Button type="submit" variant="primary">
-              {editingReceipt ? "Cập nhật" : "Tạo phiếu"}
+            <Button 
+              type="submit" 
+              variant="primary"
+              disabled={submitting}
+            >
+              {submitting 
+                ? "Đang xử lý..." 
+                : editingReceipt 
+                  ? "Cập nhật" 
+                  : "Tạo phiếu"}
             </Button>
           </div>
         </form>

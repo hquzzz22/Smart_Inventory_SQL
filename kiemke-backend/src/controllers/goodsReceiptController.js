@@ -23,6 +23,8 @@ const getAll = asyncHandler(async (req, res) => {
   const receipts = await GoodsReceipt.find(query)
     .populate("warehouse", "name code")
     .populate("supplier", "name code")
+    .populate("purchaseOrder", "code")
+    .populate("productionOrder", "code workshop")
     .limit(limit * 1)
     .skip((page - 1) * limit)
     .sort({ createdAt: -1 });
@@ -40,6 +42,8 @@ const getById = asyncHandler(async (req, res) => {
   const receipt = await GoodsReceipt.findById(req.params.id)
     .populate("warehouse", "name code")
     .populate("supplier", "name code")
+    .populate("purchaseOrder", "code")
+    .populate("productionOrder", "code workshop")
     .populate("items.product", "name code unit");
   if (!receipt) {
     return errorResponse(
@@ -59,11 +63,7 @@ const create = asyncHandler(async (req, res) => {
   if (req.body.warehouse) {
     const warehouse = await Warehouse.findById(req.body.warehouse);
     if (!warehouse) {
-      return errorResponse(
-        res,
-        "Không tìm thấy kho",
-        HTTP_STATUS.NOT_FOUND
-      );
+      return errorResponse(res, "Không tìm thấy kho", HTTP_STATUS.NOT_FOUND);
     }
 
     // Phân quyền tạo phiếu nhập:
@@ -73,11 +73,9 @@ const create = asyncHandler(async (req, res) => {
     if (warehouse.type === WAREHOUSE_TYPES.THANH_PHAM) {
       // Kho thành phẩm - SALES hoặc MANAGER được tạo phiếu
       if (
-        ![
-          USER_ROLES.SALES,
-          USER_ROLES.MANAGER,
-          USER_ROLES.ADMIN,
-        ].includes(req.user.role)
+        ![USER_ROLES.SALES, USER_ROLES.MANAGER, USER_ROLES.ADMIN].includes(
+          req.user.role
+        )
       ) {
         return errorResponse(
           res,
@@ -88,11 +86,9 @@ const create = asyncHandler(async (req, res) => {
     } else {
       // Kho nguyên liệu, nhiên liệu, phụ tùng - SUPPLY hoặc MANAGER được tạo phiếu
       if (
-        ![
-          USER_ROLES.SUPPLY,
-          USER_ROLES.MANAGER,
-          USER_ROLES.ADMIN,
-        ].includes(req.user.role)
+        ![USER_ROLES.SUPPLY, USER_ROLES.MANAGER, USER_ROLES.ADMIN].includes(
+          req.user.role
+        )
       ) {
         return errorResponse(
           res,
@@ -138,7 +134,9 @@ const create = asyncHandler(async (req, res) => {
     // Đối với kho thành phẩm nhập từ phân xưởng: yêu cầu có kiểm tra nhà máy
     // (thủ tục nội bộ, theo thông báo phân xưởng, có kiểm tra nhà máy)
     if (req.body.warehouse) {
-      const warehouseForValidation = await Warehouse.findById(req.body.warehouse);
+      const warehouseForValidation = await Warehouse.findById(
+        req.body.warehouse
+      );
       if (
         warehouseForValidation &&
         warehouseForValidation.type === WAREHOUSE_TYPES.THANH_PHAM

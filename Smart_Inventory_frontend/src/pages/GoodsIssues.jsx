@@ -230,13 +230,18 @@ export default function GoodsIssues() {
       const warehouse = warehouses.find((w) => w._id === formData.warehouse);
       if (warehouse) {
         if (warehouse.type === "THANH_PHAM") {
-          // Kho thành phẩm xuất theo lệnh phòng kinh doanh
+          // Kho thành phẩm xuất theo lệnh phòng kinh doanh (SALE)
           if (formData.issueType === "SALE" && !formData.salesOrder) {
             newErrors.salesOrder =
               "Kho thành phẩm xuất bán hàng phải có lệnh từ phòng kinh doanh";
           }
+          // Kho thành phẩm không xuất theo lệnh sản xuất
+          if (formData.issueType === "PRODUCTION") {
+            newErrors.issueType =
+              "Kho thành phẩm chỉ xuất theo lệnh phòng kinh doanh, không xuất theo lệnh sản xuất";
+          }
         } else {
-          // Kho nguyên liệu/nhiên liệu/phụ tùng xuất theo lệnh sản xuất
+          // Kho nguyên liệu/nhiên liệu/phụ tùng xuất theo lệnh sản xuất ban giám đốc
           if (
             formData.issueType === "PRODUCTION" &&
             !formData.productionOrder
@@ -580,7 +585,7 @@ export default function GoodsIssues() {
           ) : (
             <div>
               {!isFinishedProductWarehouse && (
-                <div>
+                <div className="mb-4">
                   <Select
                     label="Lệnh sản xuất"
                     name="productionOrder"
@@ -589,27 +594,47 @@ export default function GoodsIssues() {
                       const selectedOrder = productionOrders.find(
                         (po) => po._id === e.target.value
                       );
-                      setFormData({
-                        ...formData,
-                        productionOrder: e.target.value,
-                        // Tự động điền thông tin từ lệnh sản xuất
-                        receiver: selectedOrder?.receiver || formData.receiver,
-                        receiverAddress:
-                          selectedOrder?.workshopAddress ||
-                          formData.receiverAddress,
-                        receiverPhone:
-                          selectedOrder?.receiverPhone ||
-                          formData.receiverPhone,
-                      });
+                      if (selectedOrder) {
+                        // Lấy kho nguyên liệu từ lệnh sản xuất
+                        const productionWarehouse =
+                          selectedOrder.warehouse?._id ||
+                          selectedOrder.warehouse;
+
+                        setFormData({
+                          ...formData,
+                          productionOrder: e.target.value,
+                          warehouse: productionWarehouse || formData.warehouse,
+                          receiver: selectedOrder.receiver || formData.receiver,
+                          receiverAddress:
+                            selectedOrder.workshopAddress ||
+                            formData.receiverAddress,
+                          receiverPhone:
+                            selectedOrder.receiverPhone ||
+                            formData.receiverPhone,
+                          // Không tự động điền items vì lệnh sản xuất chỉ có thành phẩm
+                          // Người dùng sẽ tự chọn nguyên liệu cần xuất
+                        });
+                      } else {
+                        setFormData({
+                          ...formData,
+                          productionOrder: e.target.value,
+                        });
+                      }
                     }}
                     options={[
                       { value: "", label: "Chọn lệnh sản xuất" },
                       ...productionOrders
-                        .filter(
-                          (po) =>
-                            !formData.warehouse ||
-                            po.warehouse?._id === formData.warehouse
-                        )
+                        .filter((po) => {
+                          // Nếu đã chọn kho, chỉ hiển thị lệnh sản xuất của kho đó
+                          // Nếu chưa chọn kho, hiển thị tất cả lệnh sản xuất đã duyệt
+                          if (formData.warehouse) {
+                            return (
+                              po.warehouse?._id === formData.warehouse ||
+                              po.warehouse === formData.warehouse
+                            );
+                          }
+                          return true;
+                        })
                         .map((po) => ({
                           value: po._id,
                           label: `${po.code} - ${po.workshop} (${
@@ -622,7 +647,7 @@ export default function GoodsIssues() {
                         })),
                     ]}
                     error={errors.productionOrder}
-                    required
+                    required={formData.issueType === "PRODUCTION"}
                   />
                   {formData.productionOrder && (
                     <div className="mt-2 p-2 bg-blue-50 rounded text-sm">

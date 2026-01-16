@@ -50,6 +50,11 @@ const goodsReceiptSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: "PurchaseOrder",
     },
+    // Đối với kho thành phẩm nhập từ phân xưởng: có thể liên kết với lệnh sản xuất
+    productionOrder: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "ProductionOrder",
+    },
     deliveryPerson: {
       type: String,
       required: [true, "Vui lòng nhập họ tên người giao"],
@@ -135,6 +140,7 @@ const goodsReceiptSchema = new mongoose.Schema(
 goodsReceiptSchema.index({ warehouse: 1 });
 goodsReceiptSchema.index({ supplier: 1 });
 goodsReceiptSchema.index({ purchaseOrder: 1 });
+goodsReceiptSchema.index({ productionOrder: 1 });
 goodsReceiptSchema.index({ status: 1 });
 goodsReceiptSchema.index({ receiptDate: -1 });
 
@@ -143,6 +149,9 @@ goodsReceiptSchema.pre("save", async function () {
   // Xử lý các trường ObjectId rỗng - chuyển thành undefined
   if (this.purchaseOrder === "" || this.purchaseOrder === null) {
     this.purchaseOrder = undefined;
+  }
+  if (this.productionOrder === "" || this.productionOrder === null) {
+    this.productionOrder = undefined;
   }
   if (this.supplier === "" || this.supplier === null) {
     this.supplier = undefined;

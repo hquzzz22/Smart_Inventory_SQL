@@ -21,6 +21,7 @@ const getAll = asyncHandler(async (req, res) => {
 
   const orders = await ProductionOrder.find(query)
     .populate("warehouse", "name code type")
+    .populate("finishedProducts.product", "name code unit")
     .populate("createdBy", "fullName username")
     .populate("approvedBy", "fullName username")
     .limit(limit * 1)
@@ -39,7 +40,7 @@ const getAll = asyncHandler(async (req, res) => {
 const getById = asyncHandler(async (req, res) => {
   const order = await ProductionOrder.findById(req.params.id)
     .populate("warehouse", "name code type")
-    .populate("items.product", "name code unit price")
+    .populate("finishedProducts.product", "name code unit price")
     .populate("createdBy", "fullName username")
     .populate("approvedBy", "fullName username");
   if (!order) {
@@ -57,11 +58,9 @@ const create = asyncHandler(async (req, res) => {
 
   // Kiểm tra quyền: Chỉ SUPPLY, MANAGER, ADMIN được tạo lệnh sản xuất
   if (
-    ![
-      USER_ROLES.SUPPLY,
-      USER_ROLES.MANAGER,
-      USER_ROLES.ADMIN,
-    ].includes(req.user.role)
+    ![USER_ROLES.SUPPLY, USER_ROLES.MANAGER, USER_ROLES.ADMIN].includes(
+      req.user.role
+    )
   ) {
     return errorResponse(
       res,
@@ -70,15 +69,11 @@ const create = asyncHandler(async (req, res) => {
     );
   }
 
-  // Kiểm tra kho phải là kho nguyên liệu, nhiên liệu hoặc phụ tùng
+  // Kiểm tra kho phải là kho thành phẩm
   if (req.body.warehouse) {
     const warehouse = await Warehouse.findById(req.body.warehouse);
     if (!warehouse) {
-      return errorResponse(
-        res,
-        "Không tìm thấy kho",
-        HTTP_STATUS.NOT_FOUND
-      );
+      return errorResponse(res, "Không tìm thấy kho", HTTP_STATUS.NOT_FOUND);
     }
     if (
       ![
@@ -95,11 +90,15 @@ const create = asyncHandler(async (req, res) => {
     }
   }
 
-  // Validate items
-  if (!req.body.items || !Array.isArray(req.body.items) || req.body.items.length === 0) {
+  // Validate finishedProducts
+  if (
+    !req.body.finishedProducts ||
+    !Array.isArray(req.body.finishedProducts) ||
+    req.body.finishedProducts.length === 0
+  ) {
     return errorResponse(
       res,
-      "Phải có ít nhất 1 mặt hàng",
+      "Phải có ít nhất 1 thành phẩm",
       HTTP_STATUS.BAD_REQUEST
     );
   }
@@ -119,15 +118,15 @@ const create = asyncHandler(async (req, res) => {
     orderData.expectedDate = new Date(orderData.expectedDate);
   }
 
-  // Đảm bảo items có amount được tính
-  if (orderData.items && orderData.items.length > 0) {
-    orderData.items = orderData.items.map((item) => ({
+  // Đảm bảo finishedProducts có amount được tính
+  if (orderData.finishedProducts && orderData.finishedProducts.length > 0) {
+    orderData.finishedProducts = orderData.finishedProducts.map((item) => ({
       ...item,
       amount: item.amount || item.quantity * item.price,
     }));
     // Tính totalAmount nếu chưa có
     if (!orderData.totalAmount) {
-      orderData.totalAmount = orderData.items.reduce(
+      orderData.totalAmount = orderData.finishedProducts.reduce(
         (sum, item) => sum + (item.amount || 0),
         0
       );
@@ -140,7 +139,7 @@ const create = asyncHandler(async (req, res) => {
 
   const populated = await ProductionOrder.findById(order._id)
     .populate("warehouse", "name code type")
-    .populate("items.product", "name code unit price")
+    .populate("finishedProducts.product", "name code unit price")
     .populate("createdBy", "fullName username")
     .populate("approvedBy", "fullName username");
 
@@ -170,6 +169,28 @@ const update = asyncHandler(async (req, res) => {
     );
   }
 
+  // Kiểm tra kho phải là kho nguyên liệu, nhiên liệu hoặc phụ tùng nếu có thay đổi warehouse
+  if (req.body.warehouse) {
+    const Warehouse = require("../models/Warehouse");
+    const warehouse = await Warehouse.findById(req.body.warehouse);
+    if (!warehouse) {
+      return errorResponse(res, "Không tìm thấy kho", HTTP_STATUS.NOT_FOUND);
+    }
+    if (
+      ![
+        WAREHOUSE_TYPES.NGUYEN_LIEU,
+        WAREHOUSE_TYPES.NHIEN_LIEU,
+        WAREHOUSE_TYPES.PHU_TUNG,
+      ].includes(warehouse.type)
+    ) {
+      return errorResponse(
+        res,
+        "Lệnh sản xuất chỉ áp dụng cho kho nguyên liệu, nhiên liệu hoặc phụ tùng",
+        HTTP_STATUS.BAD_REQUEST
+      );
+    }
+  }
+
   // Chuẩn bị dữ liệu
   const orderData = { ...req.body };
 
@@ -181,15 +202,15 @@ const update = asyncHandler(async (req, res) => {
     orderData.expectedDate = new Date(orderData.expectedDate);
   }
 
-  // Đảm bảo items có amount được tính
-  if (orderData.items && orderData.items.length > 0) {
-    orderData.items = orderData.items.map((item) => ({
+  // Đảm bảo finishedProducts có amount được tính
+  if (orderData.finishedProducts && orderData.finishedProducts.length > 0) {
+    orderData.finishedProducts = orderData.finishedProducts.map((item) => ({
       ...item,
       amount: item.amount || item.quantity * item.price,
     }));
     // Tính totalAmount nếu chưa có
     if (!orderData.totalAmount) {
-      orderData.totalAmount = orderData.items.reduce(
+      orderData.totalAmount = orderData.finishedProducts.reduce(
         (sum, item) => sum + (item.amount || 0),
         0
       );
@@ -202,7 +223,7 @@ const update = asyncHandler(async (req, res) => {
     { new: true, runValidators: true }
   )
     .populate("warehouse", "name code type")
-    .populate("items.product", "name code unit price")
+    .populate("finishedProducts.product", "name code unit price")
     .populate("createdBy", "fullName username")
     .populate("approvedBy", "fullName username");
 
@@ -247,7 +268,7 @@ const approve = asyncHandler(async (req, res) => {
 
   const populated = await ProductionOrder.findById(order._id)
     .populate("warehouse", "name code type")
-    .populate("items.product", "name code unit price")
+    .populate("finishedProducts.product", "name code unit price")
     .populate("createdBy", "fullName username")
     .populate("approvedBy", "fullName username");
 
