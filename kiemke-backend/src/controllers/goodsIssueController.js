@@ -552,6 +552,23 @@ const deleteIssue = asyncHandler(async (req, res) => {
       HTTP_STATUS.NOT_FOUND
     );
   }
+
+  // Nếu phiếu đã hoàn thành (COMPLETED), cần trả tồn kho về
+  if (issue.status === GOODS_ISSUE_STATUS.COMPLETED) {
+    // Xóa các InventoryCard liên quan
+    await InventoryCard.deleteMany({
+      referenceType: "GoodsIssue",
+      referenceId: issue._id,
+    });
+
+    // Trả tồn kho về: tăng số lượng đã giảm khi xuất
+    for (const item of issue.items) {
+      await Product.findByIdAndUpdate(item.product, {
+        $inc: { currentStock: item.quantity },
+      });
+    }
+  }
+
   await issue.deleteOne();
   return successResponse(res, null, "Xóa phiếu xuất thành công");
 });

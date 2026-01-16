@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import api from "../services/api";
 import { useAuth } from "../contexts/AuthContext";
 import { getFilteredWarehouses } from "../utils/warehouseFilter";
@@ -240,7 +240,7 @@ export default function GoodsReceipts() {
       return;
     }
 
-    const product = products.find((p) => p._id === selectedProduct.product);
+    const product = filteredProducts.find((p) => p._id === selectedProduct.product);
     if (!product) return;
 
     const quantity = Number(selectedProduct.quantity);
@@ -425,9 +425,9 @@ export default function GoodsReceipts() {
   };
 
   const handleDelete = async (id) => {
-    if (!confirm("Bạn có chắc chắn muốn xóa phiếu nhập này?")) return;
     try {
       await api.delete(`/goods-receipts/${id}`);
+      alert("Xóa phiếu nhập thành công!");
       fetchData();
     } catch (error) {
       alert(error.response?.data?.message || "Có lỗi xảy ra");
@@ -493,6 +493,26 @@ export default function GoodsReceipts() {
   );
   const isFinishedProductWarehouse = selectedWarehouse?.type === "THANH_PHAM";
 
+  // Lọc sản phẩm theo kho đã chọn
+  const filteredProducts = useMemo(() => {
+    if (!formData.warehouse) {
+      // Nếu chưa chọn kho, không hiển thị sản phẩm nào
+      return [];
+    }
+    
+    return products.filter((product) => {
+      const productWarehouseId = 
+        typeof product.warehouse === "object" 
+          ? product.warehouse?._id || product.warehouse
+          : product.warehouse;
+      
+      const selectedWarehouseId = formData.warehouse;
+      
+      // So sánh ID kho
+      return productWarehouseId && productWarehouseId.toString() === selectedWarehouseId.toString();
+    });
+  }, [products, formData.warehouse]);
+
   if (loading) {
     return (
       <div className="flex items-center justify-center h-64">
@@ -554,14 +574,22 @@ export default function GoodsReceipts() {
                   <Check className="w-4 h-4" />
                 </button>
               ) : null}
-              {row.status === "DRAFT" ? (
+              {(row.status === "DRAFT" || 
+                (row.status === "COMPLETED" && user?.role === "ADMIN")) ? (
                 <button
                   onClick={(e) => {
                     e.stopPropagation();
+                    if (row.status === "COMPLETED") {
+                      if (!confirm(
+                        "Bạn đang xóa phiếu nhập đã hoàn thành. Tồn kho sẽ được trả về tự động. Bạn có chắc chắn muốn xóa?"
+                      )) {
+                        return;
+                      }
+                    }
                     handleDelete(row._id);
                   }}
                   className="text-red-600 hover:text-red-800"
-                  title="Xóa"
+                  title={row.status === "COMPLETED" ? "Xóa (sẽ trả tồn kho về)" : "Xóa"}
                 >
                   <Trash2 className="w-4 h-4" />
                 </button>
@@ -594,9 +622,12 @@ export default function GoodsReceipts() {
               label="Kho nhập"
               name="warehouse"
               value={formData.warehouse}
-              onChange={(e) =>
-                setFormData({ ...formData, warehouse: e.target.value })
-              }
+              onChange={(e) => {
+                const newWarehouse = e.target.value;
+                // Reset sản phẩm đã chọn khi thay đổi kho
+                setSelectedProduct({ product: "", quantity: "", price: "" });
+                setFormData({ ...formData, warehouse: newWarehouse });
+              }}
               options={warehouses.map((w) => ({
                 value: w._id,
                 label: w.name,
@@ -961,18 +992,22 @@ export default function GoodsReceipts() {
                 value={selectedProduct.product}
                 onChange={(e) => {
                   const productId = e.target.value;
-                  const selectedProd = products.find((p) => p._id === productId);
+                  const selectedProd = filteredProducts.find((p) => p._id === productId);
                   setSelectedProduct({
                     ...selectedProduct,
                     product: productId,
                     price: selectedProd?.price || "",
                   });
                 }}
-                options={products.map((p) => ({
-                  value: p._id,
-                  label: `${p.code} - ${p.name}`,
-                }))}
-                placeholder="Chọn sản phẩm"
+                options={[
+                  { value: "", label: formData.warehouse ? "Chọn sản phẩm" : "Vui lòng chọn kho trước" },
+                  ...filteredProducts.map((p) => ({
+                    value: p._id,
+                    label: `${p.code} - ${p.name}`,
+                  })),
+                ]}
+                placeholder={formData.warehouse ? "Chọn sản phẩm" : "Vui lòng chọn kho trước"}
+                disabled={!formData.warehouse}
               />
               <Input
                 label="Số lượng"

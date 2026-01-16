@@ -492,6 +492,23 @@ const deleteReceipt = asyncHandler(async (req, res) => {
       HTTP_STATUS.NOT_FOUND
     );
   }
+
+  // Nếu phiếu đã hoàn thành (COMPLETED), cần trả tồn kho về
+  if (receipt.status === GOODS_RECEIPT_STATUS.COMPLETED) {
+    // Xóa các InventoryCard liên quan
+    await InventoryCard.deleteMany({
+      referenceType: "GoodsReceipt",
+      referenceId: receipt._id,
+    });
+
+    // Trả tồn kho về: giảm số lượng đã tăng khi nhập
+    for (const item of receipt.items) {
+      await Product.findByIdAndUpdate(item.product, {
+        $inc: { currentStock: -item.quantity },
+      });
+    }
+  }
+
   await receipt.deleteOne();
   return successResponse(res, null, "Xóa phiếu nhập thành công");
 });

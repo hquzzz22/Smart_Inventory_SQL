@@ -7,7 +7,7 @@ import Button from "../components/Button";
 import Modal from "../components/Modal";
 import Input from "../components/Input";
 import Select from "../components/Select";
-import { Plus, Edit, Trash2, Check, X, Eye } from "lucide-react";
+import { Plus, Edit, Trash2, Check, X, Eye, RefreshCw } from "lucide-react";
 
 export default function GoodsIssues() {
   const { user } = useAuth();
@@ -58,7 +58,7 @@ export default function GoodsIssues() {
         productsRes,
         productionOrdersRes,
       ] = await Promise.all([
-        api.get("/goods-issues"),
+        api.get(`/goods-issues?t=${new Date().getTime()}`), // Thêm timestamp để tránh cache
         api.get("/warehouses"),
         api.get("/agents"),
         api.get("/products", { params: { limit: 1000 } }), // Lấy tất cả sản phẩm
@@ -286,30 +286,45 @@ export default function GoodsIssues() {
     setSelectedProduct({ product: "", quantity: "", price: "" });
   };
 
-  // Lọc sản phẩm: nếu là phiếu xuất bán hàng, chỉ hiển thị sản phẩm thành phẩm
+  // Lọc sản phẩm theo kho đã chọn và loại phiếu xuất
   const filteredProducts = useMemo(() => {
-    if (formData.issueType === "SALE") {
-      return products.filter((p) => {
-        // Kiểm tra xem sản phẩm có thuộc kho thành phẩm không
+    // Nếu chưa chọn kho, không hiển thị sản phẩm nào
+    if (!formData.warehouse) {
+      return [];
+    }
+
+    let filtered = products.filter((p) => {
+      // Lọc theo kho: chỉ hiển thị sản phẩm thuộc kho đã chọn
+      const productWarehouseId = 
+        typeof p.warehouse === "object" 
+          ? p.warehouse?._id || p.warehouse
+          : p.warehouse;
+      
+      const selectedWarehouseId = formData.warehouse;
+      
+      // So sánh ID kho
+      if (!productWarehouseId || productWarehouseId.toString() !== selectedWarehouseId.toString()) {
+        return false;
+      }
+
+      // Nếu là phiếu xuất bán hàng, chỉ hiển thị sản phẩm thành phẩm
+      if (formData.issueType === "SALE") {
         const productWarehouse = p.warehouse;
         if (typeof productWarehouse === "object") {
           return productWarehouse?.type === "THANH_PHAM";
         }
         // Nếu warehouse là string (ID), cần kiểm tra từ allWarehouses
-        if (formData.warehouse) {
-          const selectedWarehouse = allWarehouses.find(
-            (w) => w._id === formData.warehouse
-          );
-          return selectedWarehouse?.type === "THANH_PHAM";
-        }
-        // Nếu chưa chọn kho, kiểm tra tất cả kho thành phẩm
-        return allWarehouses.some(
-          (w) => w.type === "THANH_PHAM" && w._id === productWarehouse
+        const selectedWarehouse = allWarehouses.find(
+          (w) => w._id === formData.warehouse
         );
-      });
-    }
-    // Phiếu xuất sản xuất: hiển thị tất cả sản phẩm
-    return products;
+        return selectedWarehouse?.type === "THANH_PHAM";
+      }
+
+      // Phiếu xuất sản xuất: hiển thị tất cả sản phẩm thuộc kho đã chọn
+      return true;
+    });
+
+    return filtered;
   }, [products, formData.issueType, formData.warehouse, allWarehouses]);
 
   const handleRemoveItem = (index) => {
@@ -442,9 +457,13 @@ export default function GoodsIssues() {
     if (!confirm("Bạn có chắc chắn muốn xóa phiếu xuất này?")) return;
     try {
       await api.delete(`/goods-issues/${id}`);
-      fetchData();
+      // Force refresh bằng cách set loading và fetch lại
+      setLoading(true);
+      await fetchData();
+      alert("Xóa phiếu xuất thành công!");
     } catch (error) {
       alert(error.response?.data?.message || "Có lỗi xảy ra");
+      setLoading(false);
     }
   };
 
@@ -583,13 +602,27 @@ export default function GoodsIssues() {
     <div>
       <div className="flex justify-between items-center mb-6">
         <h1 className="text-2xl font-bold text-gray-900">Quản lý Phiếu xuất</h1>
-        <Button
-          onClick={() => handleOpenModal()}
-          className="flex items-center gap-2"
-        >
-          <Plus className="w-4 h-4" />
-          {user?.role === "SALES" ? "Tạo phiếu bán hàng" : "Tạo phiếu xuất sản xuất"}
-        </Button>
+        <div className="flex gap-2">
+          <Button
+            onClick={() => {
+              setLoading(true);
+              fetchData();
+            }}
+            variant="outline"
+            className="flex items-center gap-2"
+            title="Làm mới dữ liệu"
+          >
+            <RefreshCw className="w-4 h-4" />
+            Làm mới
+          </Button>
+          <Button
+            onClick={() => handleOpenModal()}
+            className="flex items-center gap-2"
+          >
+            <Plus className="w-4 h-4" />
+            {user?.role === "SALES" ? "Tạo phiếu bán hàng" : "Tạo phiếu xuất sản xuất"}
+          </Button>
+        </div>
       </div>
 
       <div className="bg-white rounded-lg shadow">
@@ -632,18 +665,26 @@ export default function GoodsIssues() {
                   <Check className="w-4 h-4" />
                 </button>
               )}
-              {row.status === "DRAFT" && (
+              {(row.status === "DRAFT" || 
+                (row.status === "COMPLETED" && user?.role === "ADMIN")) ? (
                 <button
                   onClick={(e) => {
                     e.stopPropagation();
+                    if (row.status === "COMPLETED") {
+                      if (!confirm(
+                        "Bạn đang xóa phiếu xuất đã hoàn thành. Tồn kho sẽ được trả về tự động. Bạn có chắc chắn muốn xóa?"
+                      )) {
+                        return;
+                      }
+                    }
                     handleDelete(row._id);
                   }}
                   className="text-red-600 hover:text-red-800"
-                  title="Xóa"
+                  title={row.status === "COMPLETED" ? "Xóa (sẽ trả tồn kho về)" : "Xóa"}
                 >
                   <Trash2 className="w-4 h-4" />
                 </button>
-              )}
+              ) : null}
             </div>
           )}
         />
@@ -672,9 +713,12 @@ export default function GoodsIssues() {
               label="Kho xuất"
               name="warehouse"
               value={formData.warehouse}
-              onChange={(e) =>
-                setFormData({ ...formData, warehouse: e.target.value })
-              }
+              onChange={(e) => {
+                const newWarehouse = e.target.value;
+                // Reset sản phẩm đã chọn khi thay đổi kho
+                setSelectedProduct({ product: "", quantity: "", price: "" });
+                setFormData({ ...formData, warehouse: newWarehouse });
+              }}
               options={
                 // SALES chỉ chọn được kho thành phẩm (vì chỉ tạo phiếu bán hàng)
                 // Các role khác chọn được tất cả kho (để xuất sản xuất)
@@ -716,17 +760,20 @@ export default function GoodsIssues() {
               label="Loại xuất"
               name="issueType"
               value={formData.issueType}
-              onChange={(e) =>
+              onChange={(e) => {
+                const newIssueType = e.target.value;
+                // Reset sản phẩm đã chọn khi thay đổi loại xuất
+                setSelectedProduct({ product: "", quantity: "", price: "" });
                 setFormData({
                   ...formData,
-                  issueType: e.target.value,
-                  agent: e.target.value === "SALE" ? formData.agent : "",
+                  issueType: newIssueType,
+                  agent: newIssueType === "SALE" ? formData.agent : "",
                   productionOrder:
-                    e.target.value === "PRODUCTION"
+                    newIssueType === "PRODUCTION"
                       ? formData.productionOrder
                       : "",
-                })
-              }
+                });
+              }}
               options={
                 user?.role === "SALES"
                   ? [{ value: "SALE", label: "Bán hàng" }] // SALES chỉ thấy Bán hàng
@@ -926,11 +973,15 @@ export default function GoodsIssues() {
                     price: selectedProd?.price || "",
                   });
                 }}
-                options={filteredProducts.map((p) => ({
-                  value: p._id,
-                  label: `${p.code} - ${p.name}`,
-                }))}
-                placeholder="Chọn sản phẩm"
+                options={[
+                  { value: "", label: formData.warehouse ? "Chọn sản phẩm" : "Vui lòng chọn kho trước" },
+                  ...filteredProducts.map((p) => ({
+                    value: p._id,
+                    label: `${p.code} - ${p.name}`,
+                  })),
+                ]}
+                placeholder={formData.warehouse ? "Chọn sản phẩm" : "Vui lòng chọn kho trước"}
+                disabled={!formData.warehouse}
               />
               <Input
                 label="Số lượng"
