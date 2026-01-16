@@ -5,7 +5,8 @@ import Button from "../components/Button";
 import Modal from "../components/Modal";
 import Input from "../components/Input";
 import Select from "../components/Select";
-import { Plus, Edit, Trash2 } from "lucide-react";
+import Pagination from "../components/Pagination";
+import { Plus, Edit, Trash2, Search } from "lucide-react";
 
 const WAREHOUSE_TYPES = [
   { value: "NGUYEN_LIEU", label: "Kho nguyên liệu" },
@@ -29,21 +30,40 @@ export default function Warehouses() {
     unit: "M3",
   });
   const [errors, setErrors] = useState({});
+  
+  // Pagination state
+  const [currentPage, setCurrentPage] = useState(1);
+  const [limit] = useState(10);
+  const [total, setTotal] = useState(0);
+  const [totalPages, setTotalPages] = useState(0);
+  const [search, setSearch] = useState("");
+  const [typeFilter, setTypeFilter] = useState("");
 
   useEffect(() => {
     fetchWarehouses();
-  }, []);
+  }, [currentPage, search, typeFilter]);
 
   const fetchWarehouses = async () => {
     try {
       setLoading(true);
-      const response = await api.get("/warehouses");
+      const params = {
+        page: currentPage,
+        limit: limit,
+      };
+      if (search) params.search = search;
+      if (typeFilter) params.type = typeFilter;
+
+      const response = await api.get("/warehouses", { params });
       const data = response.data?.data;
-      // Backend có thể trả về array trực tiếp hoặc object với warehouses
-      setWarehouses(Array.isArray(data) ? data : data?.warehouses || []);
+      // Backend trả về { warehouses: [...], total: ..., totalPages: ... }
+      setWarehouses(data?.warehouses || []);
+      setTotal(data?.total || 0);
+      setTotalPages(data?.totalPages || 0);
     } catch (error) {
       console.error("Error fetching warehouses:", error);
       setWarehouses([]);
+      setTotal(0);
+      setTotalPages(0);
     } finally {
       setLoading(false);
     }
@@ -136,6 +156,20 @@ export default function Warehouses() {
     }
   };
 
+  const handlePageChange = (page) => {
+    setCurrentPage(page);
+  };
+
+  const handleSearch = (e) => {
+    setSearch(e.target.value);
+    setCurrentPage(1);
+  };
+
+  const handleTypeFilter = (e) => {
+    setTypeFilter(e.target.value);
+    setCurrentPage(1);
+  };
+
   const columns = [
     { header: "Mã kho", accessor: "code" },
     { header: "Tên kho", accessor: "name" },
@@ -189,6 +223,38 @@ export default function Warehouses() {
         </Button>
       </div>
 
+      {/* Bộ lọc và tìm kiếm */}
+      <div className="bg-white rounded-lg shadow p-4 mb-6">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">
+              Tìm kiếm
+            </label>
+            <div className="relative">
+              <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 w-4 h-4 pointer-events-none" />
+              <input
+                type="text"
+                name="search"
+                value={search}
+                onChange={handleSearch}
+                placeholder="Nhập mã hoặc tên kho..."
+                className="w-full pl-10 pr-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+              />
+            </div>
+          </div>
+          <Select
+            label="Lọc theo loại kho"
+            name="typeFilter"
+            value={typeFilter}
+            onChange={handleTypeFilter}
+            options={[
+              { value: "", label: "Tất cả loại kho" },
+              ...WAREHOUSE_TYPES,
+            ]}
+          />
+        </div>
+      </div>
+
       <div className="bg-white rounded-lg shadow">
         <Table
           columns={columns}
@@ -215,6 +281,13 @@ export default function Warehouses() {
               </button>
             </div>
           )}
+        />
+        <Pagination
+          currentPage={currentPage}
+          totalPages={totalPages}
+          total={total}
+          limit={limit}
+          onPageChange={handlePageChange}
         />
       </div>
 

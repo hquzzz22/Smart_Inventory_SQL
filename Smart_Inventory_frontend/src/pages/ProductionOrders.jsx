@@ -50,7 +50,7 @@ export default function ProductionOrders() {
       setLoading(true);
       const [ordersRes, productsRes, warehousesRes, workshopsRes] = await Promise.all([
         api.get("/production-orders"),
-        api.get("/products"),
+        api.get("/products", { params: { limit: 1000 } }), // Lấy tất cả sản phẩm
         api.get("/warehouses"),
         api.get("/workshops"),
       ]);
@@ -185,13 +185,19 @@ export default function ProductionOrders() {
       [field]: value,
     };
 
+    // Tự động lấy đơn giá từ sản phẩm khi chọn sản phẩm
+    if (field === "product" && value) {
+      const selectedProduct = products.find((p) => p._id === value);
+      if (selectedProduct && selectedProduct.price) {
+        newProducts[index].price = selectedProduct.price;
+      }
+    }
+
     // Tự động tính amount khi quantity hoặc price thay đổi
-    if (field === "quantity" || field === "price") {
-      const quantity =
-        field === "quantity" ? parseFloat(value) : newProducts[index].quantity;
-      const price =
-        field === "price" ? parseFloat(value) : newProducts[index].price;
-      newProducts[index].amount = (quantity || 0) * (price || 0);
+    if (field === "quantity" || field === "price" || field === "product") {
+      const quantity = parseFloat(newProducts[index].quantity) || 0;
+      const price = parseFloat(newProducts[index].price) || 0;
+      newProducts[index].amount = quantity * price;
     }
 
     setFormData({ ...formData, finishedProducts: newProducts });
@@ -660,6 +666,7 @@ export default function ProductionOrders() {
                           }
                           error={errors[`finishedProducts.${index}.price`]}
                           required
+                          placeholder="Tự động từ sản phẩm"
                         />
                       </div>
                     </div>

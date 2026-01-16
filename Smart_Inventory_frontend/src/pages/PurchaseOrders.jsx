@@ -55,10 +55,10 @@ export default function PurchaseOrders() {
       const [ordersRes, productsRes, suppliersRes, agentsRes, warehousesRes] =
         await Promise.all([
           api.get("/purchase-orders"),
-          api.get("/products"),
-          api.get("/suppliers"),
-          api.get("/agents"),
-          api.get("/warehouses"),
+          api.get("/products", { params: { limit: 1000 } }), // Lấy tất cả sản phẩm
+          api.get("/suppliers", { params: { limit: 1000 } }),
+          api.get("/agents", { params: { limit: 1000 } }),
+          api.get("/warehouses", { params: { limit: 1000 } }),
         ]);
 
       const ordersData = ordersRes.data?.data;
@@ -189,11 +189,19 @@ export default function PurchaseOrders() {
       [field]: value,
     };
 
+    // Tự động lấy đơn giá từ sản phẩm khi chọn sản phẩm
+    if (field === "product" && value) {
+      const selectedProduct = products.find((p) => p._id === value);
+      if (selectedProduct && selectedProduct.price) {
+        newItems[index].price = selectedProduct.price;
+      }
+    }
+
     // Tự động tính amount khi quantity hoặc price thay đổi
-    if (field === "quantity" || field === "price") {
-      const quantity = field === "quantity" ? parseFloat(value) : newItems[index].quantity;
-      const price = field === "price" ? parseFloat(value) : newItems[index].price;
-      newItems[index].amount = (quantity || 0) * (price || 0);
+    if (field === "quantity" || field === "price" || field === "product") {
+      const quantity = parseFloat(newItems[index].quantity) || 0;
+      const price = parseFloat(newItems[index].price) || 0;
+      newItems[index].amount = quantity * price;
     }
 
     setFormData({ ...formData, items: newItems });
@@ -666,6 +674,7 @@ export default function PurchaseOrders() {
                           }
                           error={errors[`items.${index}.price`]}
                           required
+                          placeholder="Tự động từ sản phẩm"
                         />
                       </div>
                     </div>

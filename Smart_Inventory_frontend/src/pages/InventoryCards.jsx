@@ -5,6 +5,7 @@ import Table from "../components/Table";
 import Input from "../components/Input";
 import Button from "../components/Button";
 import Select from "../components/Select";
+import Pagination from "../components/Pagination";
 import { FileText, Eye, X, Calendar, Search } from "lucide-react";
 
 const WAREHOUSE_TYPES = {
@@ -35,6 +36,10 @@ export default function InventoryCards() {
   const [warehouseTypeFilter, setWarehouseTypeFilter] = useState("");
   const [warehouseFilter, setWarehouseFilter] = useState("");
   const [searchTerm, setSearchTerm] = useState("");
+  
+  // Pagination state
+  const [currentPage, setCurrentPage] = useState(1);
+  const [limit] = useState(10);
 
   useEffect(() => {
     fetchInitialData();
@@ -44,8 +49,8 @@ export default function InventoryCards() {
     try {
       setLoading(true);
       const [productsRes, warehousesRes] = await Promise.all([
-        api.get("/products"),
-        api.get("/warehouses"),
+        api.get("/products", { params: { limit: 1000 } }), // Lấy tất cả sản phẩm để filter
+        api.get("/warehouses", { params: { limit: 1000 } }), // Lấy tất cả kho
       ]);
 
       const productsData = productsRes.data?.data;
@@ -105,6 +110,20 @@ export default function InventoryCards() {
     filteredWarehouses,
     searchTerm,
   ]);
+
+  // Phân trang cho danh sách sản phẩm đã lọc
+  const paginatedProducts = useMemo(() => {
+    const startIndex = (currentPage - 1) * limit;
+    const endIndex = startIndex + limit;
+    return filteredProducts.slice(startIndex, endIndex);
+  }, [filteredProducts, currentPage, limit]);
+
+  const totalPages = Math.ceil(filteredProducts.length / limit);
+
+  // Reset về trang 1 khi filter thay đổi
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [warehouseTypeFilter, warehouseFilter, searchTerm]);
 
   // Reset warehouse filter khi đổi loại kho
   useEffect(() => {
@@ -212,6 +231,11 @@ export default function InventoryCards() {
     setWarehouseTypeFilter("");
     setWarehouseFilter("");
     setSearchTerm("");
+    setCurrentPage(1);
+  };
+
+  const handlePageChange = (page) => {
+    setCurrentPage(page);
   };
 
   const columns = [
@@ -319,7 +343,7 @@ export default function InventoryCards() {
       <div className="bg-white rounded-lg shadow mb-6">
         <Table
           columns={columns}
-          data={filteredProducts}
+          data={paginatedProducts}
           actions={(row) => (
             <div className="flex gap-2">
               <button
@@ -336,6 +360,15 @@ export default function InventoryCards() {
             </div>
           )}
         />
+        {totalPages > 1 && (
+          <Pagination
+            currentPage={currentPage}
+            totalPages={totalPages}
+            total={filteredProducts.length}
+            limit={limit}
+            onPageChange={handlePageChange}
+          />
+        )}
       </div>
 
       {/* Chi tiết thẻ kho */}

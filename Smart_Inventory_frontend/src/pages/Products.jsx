@@ -5,7 +5,8 @@ import Button from "../components/Button";
 import Modal from "../components/Modal";
 import Input from "../components/Input";
 import Select from "../components/Select";
-import { Plus, Edit, Trash2 } from "lucide-react";
+import Pagination from "../components/Pagination";
+import { Plus, Edit, Trash2, Search } from "lucide-react";
 
 const UNITS = [
   "KG", "G", "L", "ML", "M", "M2", "M3", "CAI", "HOP", "THUNG", "BICH", "GOI", "CHIEC", "BO", "TAM"
@@ -30,23 +31,40 @@ export default function Products() {
     warehouse: "",
   });
   const [errors, setErrors] = useState({});
+  
+  // Pagination state
+  const [currentPage, setCurrentPage] = useState(1);
+  const [limit] = useState(10);
+  const [total, setTotal] = useState(0);
+  const [totalPages, setTotalPages] = useState(0);
+  const [search, setSearch] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState("");
 
   useEffect(() => {
     fetchData();
-  }, []);
+  }, [currentPage, search, categoryFilter]);
 
   const fetchData = async () => {
     try {
       setLoading(true);
+      const params = {
+        page: currentPage,
+        limit: limit,
+      };
+      if (search) params.search = search;
+      if (categoryFilter) params.category = categoryFilter;
+
       const [productsRes, categoriesRes, warehousesRes] = await Promise.all([
-        api.get("/products"),
-        api.get("/categories"),
-        api.get("/warehouses"),
+        api.get("/products", { params }),
+        api.get("/categories", { params: { limit: 1000 } }),
+        api.get("/warehouses", { params: { limit: 1000 } }),
       ]);
       
-      // Backend trả về { success: true, data: { products: [...], total: ... } }
+      // Backend trả về { success: true, data: { products: [...], total: ..., totalPages: ... } }
       const productsData = productsRes.data?.data;
       setProducts(productsData?.products || productsData || []);
+      setTotal(productsData?.total || 0);
+      setTotalPages(productsData?.totalPages || 0);
       
       const categoriesData = categoriesRes.data?.data;
       setCategories(categoriesData?.categories || categoriesData || []);
@@ -58,6 +76,8 @@ export default function Products() {
       setProducts([]);
       setCategories([]);
       setWarehouses([]);
+      setTotal(0);
+      setTotalPages(0);
     } finally {
       setLoading(false);
     }
@@ -158,6 +178,20 @@ export default function Products() {
     }
   };
 
+  const handlePageChange = (page) => {
+    setCurrentPage(page);
+  };
+
+  const handleSearch = (e) => {
+    setSearch(e.target.value);
+    setCurrentPage(1); // Reset về trang đầu khi tìm kiếm
+  };
+
+  const handleCategoryFilter = (e) => {
+    setCategoryFilter(e.target.value);
+    setCurrentPage(1); // Reset về trang đầu khi lọc
+  };
+
   const columns = [
     { header: "Mã SP", accessor: "code" },
     { header: "Tên sản phẩm", accessor: "name" },
@@ -201,6 +235,41 @@ export default function Products() {
         </Button>
       </div>
 
+      {/* Bộ lọc và tìm kiếm */}
+      <div className="bg-white rounded-lg shadow p-4 mb-6">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">
+              Tìm kiếm
+            </label>
+            <div className="relative">
+              <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 w-4 h-4 pointer-events-none" />
+              <input
+                type="text"
+                name="search"
+                value={search}
+                onChange={handleSearch}
+                placeholder="Nhập mã hoặc tên sản phẩm..."
+                className="w-full pl-10 pr-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+              />
+            </div>
+          </div>
+          <Select
+            label="Lọc theo danh mục"
+            name="categoryFilter"
+            value={categoryFilter}
+            onChange={handleCategoryFilter}
+            options={[
+              { value: "", label: "Tất cả danh mục" },
+              ...categories.map((cat) => ({
+                value: cat._id,
+                label: cat.name,
+              })),
+            ]}
+          />
+        </div>
+      </div>
+
       <div className="bg-white rounded-lg shadow">
         <Table
           columns={columns}
@@ -227,6 +296,13 @@ export default function Products() {
               </button>
             </div>
           )}
+        />
+        <Pagination
+          currentPage={currentPage}
+          totalPages={totalPages}
+          total={total}
+          limit={limit}
+          onPageChange={handlePageChange}
         />
       </div>
 

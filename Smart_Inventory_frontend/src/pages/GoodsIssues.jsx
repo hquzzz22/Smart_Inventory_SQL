@@ -57,7 +57,7 @@ export default function GoodsIssues() {
         api.get("/goods-issues"),
         api.get("/warehouses"),
         api.get("/agents"),
-        api.get("/products"),
+        api.get("/products", { params: { limit: 1000 } }), // Lấy tất cả sản phẩm
         api.get("/production-orders?status=APPROVED"),
       ]);
 
@@ -726,12 +726,15 @@ export default function GoodsIssues() {
                 label="Sản phẩm"
                 name="product"
                 value={selectedProduct.product}
-                onChange={(e) =>
+                onChange={(e) => {
+                  const productId = e.target.value;
+                  const selectedProd = products.find((p) => p._id === productId);
                   setSelectedProduct({
                     ...selectedProduct,
-                    product: e.target.value,
-                  })
-                }
+                    product: productId,
+                    price: selectedProd?.price || "",
+                  });
+                }}
                 options={products.map((p) => ({
                   value: p._id,
                   label: `${p.code} - ${p.name}`,
@@ -764,7 +767,7 @@ export default function GoodsIssues() {
                   })
                 }
                 min="0"
-                placeholder="Đơn giá"
+                placeholder="Tự động từ sản phẩm"
               />
               <div className="flex items-end">
                 <Button
