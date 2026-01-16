@@ -1,5 +1,7 @@
 import { useState, useEffect } from "react";
 import api from "../services/api";
+import { useAuth } from "../contexts/AuthContext";
+import { getFilteredWarehouses } from "../utils/warehouseFilter";
 import { stockTakingService } from "../services/stockTakingService";
 import Table from "../components/Table";
 import Button from "../components/Button";
