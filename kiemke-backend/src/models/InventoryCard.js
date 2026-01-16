@@ -72,13 +72,10 @@ const inventoryCardSchema = new mongoose.Schema(
 );
 
 // Index để tối ưu truy vấn
+// Composite index đầu tiên đã bao gồm product + warehouse, nên không cần index riêng cho product + warehouse
 inventoryCardSchema.index({ product: 1, warehouse: 1, transactionDate: -1 });
-inventoryCardSchema.index({ product: 1, warehouse: 1 });
 inventoryCardSchema.index({ transactionDate: -1 });
 inventoryCardSchema.index({ referenceType: 1, referenceId: 1 });
-
-// Đảm bảo unique cho mỗi sản phẩm trong kho
-inventoryCardSchema.index({ product: 1, warehouse: 1 }, { unique: false });
 
 // Static method để lấy số dư tồn kho hiện tại
 inventoryCardSchema.statics.getCurrentBalance = async function (

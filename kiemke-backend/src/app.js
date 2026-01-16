@@ -85,6 +85,7 @@ app.use("/api/products", require("./routes/productRoutes"));
 app.use("/api/suppliers", require("./routes/supplierRoutes"));
 app.use("/api/agents", require("./routes/agentRoutes"));
 app.use("/api/purchase-orders", require("./routes/purchaseOrderRoutes"));
+app.use("/api/production-orders", require("./routes/productionOrderRoutes"));
 app.use("/api/goods-receipts", require("./routes/goodsReceiptRoutes"));
 app.use("/api/goods-issues", require("./routes/goodsIssueRoutes"));
 app.use("/api/inventory", require("./routes/inventoryRoutes"));

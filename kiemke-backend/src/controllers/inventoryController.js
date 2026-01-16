@@ -110,6 +110,8 @@ const getTransactionHistory = asyncHandler(async (req, res) => {
       minStock: product.minStock,
       maxStock: product.maxStock,
       currentStock: product.currentStock,
+      model: product.model,
+      description: product.description,
       category: product.category,
       warehouse: product.warehouse,
     },

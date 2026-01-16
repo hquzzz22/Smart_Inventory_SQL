@@ -34,6 +34,18 @@ const goodsReceiptSchema = new mongoose.Schema(
       type: String,
       trim: true,
     },
+    // Đối với kho thành phẩm nhập từ phân xưởng: có kiểm tra nhà máy
+    factoryInspection: {
+      type: Boolean,
+      default: false,
+    },
+    factoryInspector: {
+      type: String,
+      trim: true,
+    },
+    factoryInspectionDate: {
+      type: Date,
+    },
     purchaseOrder: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "PurchaseOrder",
@@ -119,7 +131,7 @@ const goodsReceiptSchema = new mongoose.Schema(
 );
 
 // Index
-goodsReceiptSchema.index({ code: 1 });
+// code đã có unique: true nên không cần index riêng
 goodsReceiptSchema.index({ warehouse: 1 });
 goodsReceiptSchema.index({ supplier: 1 });
 goodsReceiptSchema.index({ purchaseOrder: 1 });
@@ -127,7 +139,7 @@ goodsReceiptSchema.index({ status: 1 });
 goodsReceiptSchema.index({ receiptDate: -1 });
 
 // Tính tổng tiền và xử lý dữ liệu trước khi save
-goodsReceiptSchema.pre("save", function (next) {
+goodsReceiptSchema.pre("save", async function () {
   // Xử lý các trường ObjectId rỗng - chuyển thành undefined
   if (this.purchaseOrder === "" || this.purchaseOrder === null) {
     this.purchaseOrder = undefined;
@@ -148,7 +160,6 @@ goodsReceiptSchema.pre("save", function (next) {
   } else {
     this.totalAmount = 0;
   }
-  next();
 });
 
 module.exports = mongoose.model("GoodsReceipt", goodsReceiptSchema);

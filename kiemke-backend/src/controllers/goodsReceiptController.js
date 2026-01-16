@@ -52,6 +52,115 @@ const getById = asyncHandler(async (req, res) => {
 });
 
 const create = asyncHandler(async (req, res) => {
+  const { USER_ROLES, WAREHOUSE_TYPES } = require("../config/constant");
+  const Warehouse = require("../models/Warehouse");
+
+  // Kiểm tra quyền tạo phiếu nhập theo loại kho
+  if (req.body.warehouse) {
+    const warehouse = await Warehouse.findById(req.body.warehouse);
+    if (!warehouse) {
+      return errorResponse(
+        res,
+        "Không tìm thấy kho",
+        HTTP_STATUS.NOT_FOUND
+      );
+    }
+
+    // Phân quyền tạo phiếu nhập:
+    // - Người quản lý kho (MANAGER) có quyền lập tất cả phiếu nhập/xuất
+    // - Kho thành phẩm: SALES hoặc MANAGER hoặc ADMIN
+    // - Kho nguyên liệu, nhiên liệu, phụ tùng: SUPPLY hoặc MANAGER hoặc ADMIN
+    if (warehouse.type === WAREHOUSE_TYPES.THANH_PHAM) {
+      // Kho thành phẩm - SALES hoặc MANAGER được tạo phiếu
+      if (
+        ![
+          USER_ROLES.SALES,
+          USER_ROLES.MANAGER,
+          USER_ROLES.ADMIN,
+        ].includes(req.user.role)
+      ) {
+        return errorResponse(
+          res,
+          "Chỉ Bộ phận kinh doanh hoặc Người quản lý kho mới có quyền lập phiếu nhập/xuất kho thành phẩm",
+          HTTP_STATUS.FORBIDDEN
+        );
+      }
+    } else {
+      // Kho nguyên liệu, nhiên liệu, phụ tùng - SUPPLY hoặc MANAGER được tạo phiếu
+      if (
+        ![
+          USER_ROLES.SUPPLY,
+          USER_ROLES.MANAGER,
+          USER_ROLES.ADMIN,
+        ].includes(req.user.role)
+      ) {
+        return errorResponse(
+          res,
+          "Chỉ Phòng cung ứng hoặc Người quản lý kho mới có quyền lập phiếu nhập/xuất kho nguyên liệu, nhiên liệu và phụ tùng",
+          HTTP_STATUS.FORBIDDEN
+        );
+      }
+    }
+  }
+
+  // Validation: Mỗi phiếu nhập chỉ thuộc một nhà cung cấp HOẶC một phân xưởng (không cả hai)
+  if (req.body.sourceType === "SUPPLIER") {
+    if (!req.body.supplier) {
+      return errorResponse(
+        res,
+        "Phiếu nhập từ nhà cung cấp phải có thông tin nhà cung cấp",
+        HTTP_STATUS.BAD_REQUEST
+      );
+    }
+    if (req.body.workshop) {
+      return errorResponse(
+        res,
+        "Phiếu nhập không thể vừa có nhà cung cấp vừa có phân xưởng. Chỉ chọn một trong hai",
+        HTTP_STATUS.BAD_REQUEST
+      );
+    }
+  } else if (req.body.sourceType === "WORKSHOP") {
+    if (!req.body.workshop) {
+      return errorResponse(
+        res,
+        "Phiếu nhập từ phân xưởng phải có thông tin phân xưởng",
+        HTTP_STATUS.BAD_REQUEST
+      );
+    }
+    if (req.body.supplier) {
+      return errorResponse(
+        res,
+        "Phiếu nhập không thể vừa có nhà cung cấp vừa có phân xưởng. Chỉ chọn một trong hai",
+        HTTP_STATUS.BAD_REQUEST
+      );
+    }
+
+    // Đối với kho thành phẩm nhập từ phân xưởng: yêu cầu có kiểm tra nhà máy
+    // (thủ tục nội bộ, theo thông báo phân xưởng, có kiểm tra nhà máy)
+    if (req.body.warehouse) {
+      const warehouseForValidation = await Warehouse.findById(req.body.warehouse);
+      if (
+        warehouseForValidation &&
+        warehouseForValidation.type === WAREHOUSE_TYPES.THANH_PHAM
+      ) {
+        if (!req.body.factoryInspection) {
+          return errorResponse(
+            res,
+            "Phiếu nhập kho thành phẩm từ phân xưởng phải có kiểm tra nhà máy (thủ tục nội bộ)",
+            HTTP_STATUS.BAD_REQUEST
+          );
+        }
+        if (req.body.factoryInspection && !req.body.factoryInspector) {
+          return errorResponse(
+            res,
+            "Phiếu nhập kho thành phẩm từ phân xưởng phải có thông tin người kiểm tra nhà máy",
+            HTTP_STATUS.BAD_REQUEST
+          );
+        }
+      }
+    }
+  }
+
   // Chuẩn bị dữ liệu
   const receiptData = {
     ...req.body,
@@ -253,6 +362,22 @@ const complete = asyncHandler(async (req, res) => {
       "Chỉ Thủ kho mới có quyền thực hiện nhập kho",
       HTTP_STATUS.FORBIDDEN
     );
+  }
+
+  // Kiểm tra thủ kho có phải là thủ kho của kho này không
+  const Warehouse = require("../models/Warehouse");
+  const warehouse = await Warehouse.findById(receipt.warehouse);
+  if (warehouse && warehouse.keeper) {
+    if (
+      warehouse.keeper.toString() !== req.user.id.toString() &&
+      req.user.role !== USER_ROLES.ADMIN
+    ) {
+      return errorResponse(
+        res,
+        "Bạn không phải là thủ kho của kho này. Chỉ thủ kho được phân công mới có quyền thực hiện nhập kho",
+        HTTP_STATUS.FORBIDDEN
+      );
+    }
   }
 
   // Cập nhật tồn kho

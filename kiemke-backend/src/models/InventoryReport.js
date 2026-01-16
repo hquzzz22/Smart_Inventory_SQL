@@ -96,7 +96,7 @@ const inventoryReportSchema = new mongoose.Schema(
 );
 
 // Index
-inventoryReportSchema.index({ code: 1 });
+// code đã có unique: true nên không cần index riêng
 inventoryReportSchema.index({ warehouse: 1 });
 inventoryReportSchema.index({ reportType: 1 });
 inventoryReportSchema.index({ startDate: 1, endDate: 1 });

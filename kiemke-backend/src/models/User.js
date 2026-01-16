@@ -67,8 +67,7 @@ const userSchema = new mongoose.Schema(
 );
 
 // Index để tăng tốc tìm kiếm
-userSchema.index({ username: 1 });
-userSchema.index({ email: 1 });
+// username và email đã có unique: true nên không cần index riêng
 userSchema.index({ role: 1 });
 
 // Hash password trước khi save

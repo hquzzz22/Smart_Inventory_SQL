@@ -80,7 +80,7 @@ const supplierSchema = new mongoose.Schema(
 );
 
 // Index
-supplierSchema.index({ code: 1 });
+// code đã có unique: true nên không cần index riêng
 supplierSchema.index({ name: "text" });
 supplierSchema.index({ isActive: 1 });
 

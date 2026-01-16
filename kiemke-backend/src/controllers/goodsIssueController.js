@@ -53,6 +53,108 @@ const getById = asyncHandler(async (req, res) => {
 });
 
 const create = asyncHandler(async (req, res) => {
+  const { USER_ROLES, WAREHOUSE_TYPES } = require("../config/constant");
+  const Warehouse = require("../models/Warehouse");
+
+  // Kiểm tra quyền tạo phiếu xuất theo loại kho
+  if (req.body.warehouse) {
+    const warehouse = await Warehouse.findById(req.body.warehouse);
+    if (!warehouse) {
+      return errorResponse(res, "Không tìm thấy kho", HTTP_STATUS.NOT_FOUND);
+    }
+
+    // Phân quyền tạo phiếu xuất:
+    // - Người quản lý kho (MANAGER) có quyền lập tất cả phiếu nhập/xuất
+    // - Kho thành phẩm: SALES hoặc MANAGER hoặc ADMIN (xuất theo lệnh phòng kinh doanh)
+    // - Kho nguyên liệu, nhiên liệu, phụ tùng: SUPPLY hoặc MANAGER hoặc ADMIN (xuất theo lệnh sản xuất ban giám đốc)
+    if (warehouse.type === WAREHOUSE_TYPES.THANH_PHAM) {
+      // Kho thành phẩm - SALES hoặc MANAGER được tạo phiếu (xuất theo lệnh phòng kinh doanh)
+      if (
+        ![USER_ROLES.SALES, USER_ROLES.MANAGER, USER_ROLES.ADMIN].includes(
+          req.user.role
+        )
+      ) {
+        return errorResponse(
+          res,
+          "Chỉ Bộ phận kinh doanh hoặc Người quản lý kho mới có quyền lập phiếu xuất kho thành phẩm (theo lệnh phòng kinh doanh)",
+          HTTP_STATUS.FORBIDDEN
+        );
+      }
+      // Kho thành phẩm xuất theo lệnh phòng kinh doanh
+      if (req.body.issueType === "SALE" && !req.body.salesOrder) {
+        return errorResponse(
+          res,
+          "Phiếu xuất kho thành phẩm phải có lệnh từ phòng kinh doanh (số lệnh bán hàng)",
+          HTTP_STATUS.BAD_REQUEST
+        );
+      }
+    } else {
+      // Kho nguyên liệu, nhiên liệu, phụ tùng - SUPPLY hoặc MANAGER được tạo phiếu (xuất theo lệnh sản xuất ban giám đốc)
+      if (
+        ![USER_ROLES.SUPPLY, USER_ROLES.MANAGER, USER_ROLES.ADMIN].includes(
+          req.user.role
+        )
+      ) {
+        return errorResponse(
+          res,
+          "Chỉ Phòng cung ứng hoặc Người quản lý kho mới có quyền lập phiếu xuất kho nguyên liệu, nhiên liệu và phụ tùng (theo lệnh sản xuất ban giám đốc)",
+          HTTP_STATUS.FORBIDDEN
+        );
+      }
+      // Kho nguyên liệu/nhiên liệu xuất theo lệnh sản xuất ban giám đốc
+      if (req.body.issueType === "PRODUCTION" && !req.body.productionOrder) {
+        return errorResponse(
+          res,
+          "Phiếu xuất kho nguyên liệu/nhiên liệu/phụ tùng phải có lệnh sản xuất từ ban giám đốc",
+          HTTP_STATUS.BAD_REQUEST
+        );
+      }
+
+      // Kiểm tra lệnh sản xuất có tồn tại và đã được duyệt không
+      if (req.body.issueType === "PRODUCTION" && req.body.productionOrder) {
+        const ProductionOrder = require("../models/ProductionOrder");
+        const productionOrder = await ProductionOrder.findById(
+          req.body.productionOrder
+        );
+        if (!productionOrder) {
+          return errorResponse(
+            res,
+            "Không tìm thấy lệnh sản xuất",
+            HTTP_STATUS.NOT_FOUND
+          );
+        }
+        if (productionOrder.status !== "APPROVED") {
+          return errorResponse(
+            res,
+            "Lệnh sản xuất phải được duyệt trước khi tạo phiếu xuất",
+            HTTP_STATUS.BAD_REQUEST
+          );
+        }
+      }
+    }
+  }
+
+  // Validation: Mỗi phiếu xuất chỉ xuất cho một đối tượng nhận hàng
+  if (req.body.issueType === "SALE") {
+    // Xuất bán hàng - phải có agent hoặc receiver
+    if (!req.body.agent && !req.body.receiver) {
+      return errorResponse(
+        res,
+        "Phiếu xuất bán hàng phải có đại lý hoặc thông tin người nhận",
+        HTTP_STATUS.BAD_REQUEST
+      );
+    }
+  } else if (req.body.issueType === "PRODUCTION") {
+    // Xuất sản xuất - phải có receiver (người nhận tại phân xưởng)
+    if (!req.body.receiver) {
+      return errorResponse(
+        res,
+        "Phiếu xuất sản xuất phải có thông tin người nhận",
+        HTTP_STATUS.BAD_REQUEST
+      );
+    }
+  }
+
   // Chuẩn bị dữ liệu
   const issueData = {
     ...req.body,
@@ -294,6 +396,7 @@ const approve = asyncHandler(async (req, res) => {
 // Hoàn thành phiếu xuất (Keeper thực hiện xuất kho)
 const complete = asyncHandler(async (req, res) => {
   const { USER_ROLES } = require("../config/constant");
+  const Warehouse = require("../models/Warehouse");
   const issue = await GoodsIssue.findById(req.params.id);
   if (!issue) {
     return errorResponse(
@@ -323,6 +426,21 @@ const complete = asyncHandler(async (req, res) => {
       "Chỉ Thủ kho mới có quyền thực hiện xuất kho",
       HTTP_STATUS.FORBIDDEN
     );
+  }
+
+  // Kiểm tra thủ kho có phải là thủ kho của kho này không
+  const warehouse = await Warehouse.findById(issue.warehouse);
+  if (warehouse && warehouse.keeper) {
+    if (
+      warehouse.keeper.toString() !== req.user.id.toString() &&
+      req.user.role !== USER_ROLES.ADMIN
+    ) {
+      return errorResponse(
+        res,
+        "Bạn không phải là thủ kho của kho này. Chỉ thủ kho được phân công mới có quyền thực hiện xuất kho",
+        HTTP_STATUS.FORBIDDEN
+      );
+    }
   }
 
   // Kiểm tra tồn kho trước khi xuất

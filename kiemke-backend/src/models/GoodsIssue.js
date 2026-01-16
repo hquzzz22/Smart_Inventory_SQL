@@ -33,11 +33,8 @@ const goodsIssueSchema = new mongoose.Schema(
     },
     // Nếu là xuất cho sản xuất (lệnh sản xuất từ ban giám đốc)
     productionOrder: {
-      type: String,
-      trim: true,
-    },
-    productionOrderDate: {
-      type: Date,
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "ProductionOrder",
     },
     // Nếu là xuất bán hàng (lệnh từ phòng kinh doanh)
     salesOrder: {
@@ -162,7 +159,7 @@ const goodsIssueSchema = new mongoose.Schema(
 );
 
 // Index
-goodsIssueSchema.index({ code: 1 });
+// code đã có unique: true nên không cần index riêng
 goodsIssueSchema.index({ warehouse: 1 });
 goodsIssueSchema.index({ agent: 1 });
 goodsIssueSchema.index({ status: 1 });
@@ -170,7 +167,7 @@ goodsIssueSchema.index({ paymentStatus: 1 });
 goodsIssueSchema.index({ issueDate: -1 });
 
 // Tính toán trước khi save
-goodsIssueSchema.pre("save", function (next) {
+goodsIssueSchema.pre("save", async function () {
   // Tính tổng tiền
   if (this.items && this.items.length > 0) {
     this.totalAmount = this.items.reduce((total, item) => {
@@ -203,8 +200,6 @@ goodsIssueSchema.pre("save", function (next) {
   if (this.agent === "" || this.agent === null) {
     this.agent = undefined;
   }
-
-  next();
 });
 
 module.exports = mongoose.model("GoodsIssue", goodsIssueSchema);

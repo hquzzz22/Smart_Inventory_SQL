@@ -2,20 +2,19 @@ const express = require("express");
 const router = express.Router();
 const categoryController = require("../controllers/categoryController");
 const { protect } = require("../middleware/authMiddleware");
-const categoryValidation =
-  require("../middleware/validator").categoryValidation;
+const { categoryValidation, validate } = require("../middleware/validator");
 
 router.use(protect);
 
 router
   .route("/")
-  .get(categoryValidation.getAll, categoryController.getAll)
-  .post(categoryValidation.create, categoryController.create);
+  .get(...categoryValidation.getAll, validate, categoryController.getAll)
+  .post(...categoryValidation.create, validate, categoryController.create);
 
 router
   .route("/:id")
-  .get(categoryValidation.getById, categoryController.getById)
-  .put(categoryValidation.update, categoryController.update)
-  .delete(categoryValidation.delete, categoryController.delete);
+  .get(...categoryValidation.getById, validate, categoryController.getById)
+  .put(...categoryValidation.update, validate, categoryController.update)
+  .delete(...categoryValidation.delete, validate, categoryController.delete);
 
 module.exports = router;

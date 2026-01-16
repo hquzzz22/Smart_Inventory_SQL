@@ -59,7 +59,7 @@ const warehouseSchema = new mongoose.Schema(
 );
 
 // Index
-warehouseSchema.index({ code: 1 });
+// code đã có unique: true nên không cần index riêng
 warehouseSchema.index({ type: 1 });
 warehouseSchema.index({ isActive: 1 });
 

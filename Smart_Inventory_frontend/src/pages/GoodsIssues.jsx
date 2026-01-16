@@ -2,38 +2,384 @@ import { useState, useEffect } from "react";
 import api from "../services/api";
 import Table from "../components/Table";
 import Button from "../components/Button";
-import { Plus } from "lucide-react";
+import Modal from "../components/Modal";
+import Input from "../components/Input";
+import Select from "../components/Select";
+import { Plus, Edit, Trash2, Check, X, Eye } from "lucide-react";
 
 export default function GoodsIssues() {
   const [issues, setIssues] = useState([]);
+  const [warehouses, setWarehouses] = useState([]);
+  const [agents, setAgents] = useState([]);
+  const [products, setProducts] = useState([]);
+  const [productionOrders, setProductionOrders] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingIssue, setEditingIssue] = useState(null);
+  const [formData, setFormData] = useState({
+    code: "",
+    warehouse: "",
+    issueDate: new Date().toISOString().split("T")[0],
+    issueType: "SALE",
+    agent: "",
+    productionOrder: "",
+    salesOrder: "",
+    salesOrderDate: "",
+    receiver: "",
+    receiverAddress: "",
+    receiverPhone: "",
+    contractNumber: "",
+    items: [],
+    discount: 0,
+    note: "",
+  });
+  const [errors, setErrors] = useState({});
+  const [selectedProduct, setSelectedProduct] = useState({
+    product: "",
+    quantity: "",
+    price: "",
+  });
 
   useEffect(() => {
-    fetchIssues();
+    fetchData();
   }, []);
 
-  const fetchIssues = async () => {
+  const fetchData = async () => {
     try {
       setLoading(true);
-      const response = await api.get("/goods-issues");
-      const data = response.data?.data;
-      setIssues(Array.isArray(data) ? data : (data?.issues || []));
+      const [
+        issuesRes,
+        warehousesRes,
+        agentsRes,
+        productsRes,
+        productionOrdersRes,
+      ] = await Promise.all([
+        api.get("/goods-issues"),
+        api.get("/warehouses"),
+        api.get("/agents"),
+        api.get("/products"),
+        api.get("/production-orders?status=APPROVED"),
+      ]);
+
+      const issuesData = issuesRes.data?.data;
+      setIssues(
+        Array.isArray(issuesData) ? issuesData : issuesData?.issues || []
+      );
+
+      const warehousesData = warehousesRes.data?.data;
+      setWarehouses(warehousesData?.warehouses || warehousesData || []);
+
+      const agentsData = agentsRes.data?.data;
+      setAgents(agentsData?.agents || agentsData || []);
+
+      const productsData = productsRes.data?.data;
+      setProducts(productsData?.products || productsData || []);
+
+      const productionOrdersData = productionOrdersRes.data?.data;
+      setProductionOrders(
+        Array.isArray(productionOrdersData)
+          ? productionOrdersData
+          : productionOrdersData?.orders || []
+      );
     } catch (error) {
-      console.error("Error fetching issues:", error);
-      setIssues([]);
+      console.error("Error fetching data:", error);
     } finally {
       setLoading(false);
     }
   };
 
+  const handleOpenModal = (issue = null) => {
+    if (issue) {
+      setEditingIssue(issue);
+      setFormData({
+        code: issue.code || "",
+        warehouse: issue.warehouse?._id || issue.warehouse || "",
+        issueDate: issue.issueDate
+          ? new Date(issue.issueDate).toISOString().split("T")[0]
+          : new Date().toISOString().split("T")[0],
+        issueType: issue.issueType || "SALE",
+        agent: issue.agent?._id || issue.agent || "",
+        productionOrder:
+          issue.productionOrder?._id || issue.productionOrder || "",
+        salesOrder: issue.salesOrder || "",
+        salesOrderDate: issue.salesOrderDate
+          ? new Date(issue.salesOrderDate).toISOString().split("T")[0]
+          : "",
+        receiver: issue.receiver || "",
+        receiverAddress: issue.receiverAddress || "",
+        receiverPhone: issue.receiverPhone || "",
+        contractNumber: issue.contractNumber || "",
+        items: issue.items || [],
+        discount: issue.discount || 0,
+        note: issue.note || "",
+      });
+    } else {
+      setEditingIssue(null);
+      setFormData({
+        code: "",
+        warehouse: "",
+        issueDate: new Date().toISOString().split("T")[0],
+        issueType: "SALE",
+        agent: "",
+        productionOrder: "",
+        salesOrder: "",
+        salesOrderDate: "",
+        receiver: "",
+        receiverAddress: "",
+        receiverPhone: "",
+        contractNumber: "",
+        items: [],
+        discount: 0,
+        note: "",
+      });
+    }
+    setErrors({});
+    setSelectedProduct({ product: "", quantity: "", price: "" });
+    setIsModalOpen(true);
+  };
+
+  const handleCloseModal = () => {
+    setIsModalOpen(false);
+    setEditingIssue(null);
+    setFormData({
+      code: "",
+      warehouse: "",
+      issueDate: new Date().toISOString().split("T")[0],
+      issueType: "SALE",
+      agent: "",
+      productionOrder: "",
+      productionOrderDate: "",
+      salesOrder: "",
+      salesOrderDate: "",
+      receiver: "",
+      receiverAddress: "",
+      receiverPhone: "",
+      contractNumber: "",
+      items: [],
+      discount: 0,
+      note: "",
+    });
+    setErrors({});
+    setSelectedProduct({ product: "", quantity: "", price: "" });
+  };
+
+  const handleAddItem = () => {
+    if (
+      !selectedProduct.product ||
+      !selectedProduct.quantity ||
+      !selectedProduct.price
+    ) {
+      alert("Vui lòng nhập đầy đủ thông tin sản phẩm");
+      return;
+    }
+
+    const product = products.find((p) => p._id === selectedProduct.product);
+    if (!product) return;
+
+    const quantity = Number(selectedProduct.quantity);
+    const price = Number(selectedProduct.price);
+    const amount = quantity * price;
+
+    setFormData({
+      ...formData,
+      items: [
+        ...formData.items,
+        {
+          product: selectedProduct.product,
+          quantity,
+          price,
+          amount,
+        },
+      ],
+    });
+
+    setSelectedProduct({ product: "", quantity: "", price: "" });
+  };
+
+  const handleRemoveItem = (index) => {
+    const newItems = formData.items.filter((_, i) => i !== index);
+    setFormData({ ...formData, items: newItems });
+  };
+
+  const calculateTotal = () => {
+    return formData.items.reduce((sum, item) => sum + (item.amount || 0), 0);
+  };
+
+  const calculateDiscountAmount = () => {
+    return calculateTotal() * ((formData.discount || 0) / 100);
+  };
+
+  const calculateFinalAmount = () => {
+    return calculateTotal() - calculateDiscountAmount();
+  };
+
+  const validateForm = () => {
+    const newErrors = {};
+    if (!formData.warehouse) newErrors.warehouse = "Vui lòng chọn kho";
+    if (!formData.issueDate) newErrors.issueDate = "Vui lòng chọn ngày xuất";
+    if (!formData.issueType) newErrors.issueType = "Vui lòng chọn loại xuất";
+    if (!formData.receiver) {
+      newErrors.receiver = "Vui lòng nhập họ tên người nhận";
+    }
+    if (formData.items.length === 0) {
+      newErrors.items = "Vui lòng thêm ít nhất một sản phẩm";
+    }
+
+    // Kiểm tra theo loại kho
+    if (formData.warehouse) {
+      const warehouse = warehouses.find((w) => w._id === formData.warehouse);
+      if (warehouse) {
+        if (warehouse.type === "THANH_PHAM") {
+          // Kho thành phẩm xuất theo lệnh phòng kinh doanh
+          if (formData.issueType === "SALE" && !formData.salesOrder) {
+            newErrors.salesOrder =
+              "Kho thành phẩm xuất bán hàng phải có lệnh từ phòng kinh doanh";
+          }
+        } else {
+          // Kho nguyên liệu/nhiên liệu/phụ tùng xuất theo lệnh sản xuất
+          if (
+            formData.issueType === "PRODUCTION" &&
+            !formData.productionOrder
+          ) {
+            newErrors.productionOrder =
+              "Kho nguyên liệu/nhiên liệu/phụ tùng xuất sản xuất phải có lệnh sản xuất từ ban giám đốc";
+          }
+        }
+      }
+    }
+
+    setErrors(newErrors);
+    return Object.keys(newErrors).length === 0;
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (!validateForm()) return;
+
+    try {
+      const payload = {
+        ...formData,
+        totalAmount: calculateTotal(),
+        discountAmount: calculateDiscountAmount(),
+        finalAmount: calculateFinalAmount(),
+      };
+
+      // Xóa các trường không cần thiết
+      if (formData.issueType === "SALE") {
+        delete payload.productionOrder;
+      } else {
+        delete payload.agent;
+        delete payload.salesOrder;
+        delete payload.salesOrderDate;
+      }
+
+      if (editingIssue) {
+        await api.put(`/goods-issues/${editingIssue._id}`, payload);
+      } else {
+        await api.post("/goods-issues", payload);
+      }
+
+      handleCloseModal();
+      fetchData();
+    } catch (error) {
+      alert(error.response?.data?.message || "Có lỗi xảy ra");
+    }
+  };
+
+  const handleApprove = async (id) => {
+    if (!confirm("Bạn có chắc chắn muốn duyệt phiếu xuất này?")) return;
+    try {
+      await api.post(`/goods-issues/${id}/approve`);
+      fetchData();
+    } catch (error) {
+      alert(error.response?.data?.message || "Có lỗi xảy ra");
+    }
+  };
+
+  const handleComplete = async (id) => {
+    if (
+      !confirm(
+        "Bạn có chắc chắn muốn hoàn thành phiếu xuất này? (Thủ kho thực hiện xuất kho)"
+      )
+    )
+      return;
+    try {
+      await api.post(`/goods-issues/${id}/complete`);
+      fetchData();
+    } catch (error) {
+      alert(error.response?.data?.message || "Có lỗi xảy ra");
+    }
+  };
+
+  const handleDelete = async (id) => {
+    if (!confirm("Bạn có chắc chắn muốn xóa phiếu xuất này?")) return;
+    try {
+      await api.delete(`/goods-issues/${id}`);
+      fetchData();
+    } catch (error) {
+      alert(error.response?.data?.message || "Có lỗi xảy ra");
+    }
+  };
+
+  const getStatusBadge = (status) => {
+    const statusMap = {
+      DRAFT: { label: "Nháp", color: "bg-gray-100 text-gray-800" },
+      PENDING: { label: "Chờ duyệt", color: "bg-yellow-100 text-yellow-800" },
+      APPROVED: { label: "Đã duyệt", color: "bg-blue-100 text-blue-800" },
+      IN_PROGRESS: {
+        label: "Đang xuất",
+        color: "bg-indigo-100 text-indigo-800",
+      },
+      COMPLETED: { label: "Hoàn thành", color: "bg-green-100 text-green-800" },
+      CANCELLED: { label: "Đã hủy", color: "bg-red-100 text-red-800" },
+    };
+    const statusInfo = statusMap[status] || {
+      label: status,
+      color: "bg-gray-100 text-gray-800",
+    };
+    return (
+      <span
+        className={`px-2 py-1 rounded-full text-xs font-medium ${statusInfo.color}`}
+      >
+        {statusInfo.label}
+      </span>
+    );
+  };
+
   const columns = [
     { header: "Số phiếu", accessor: "code" },
-    { header: "Ngày xuất", accessor: "issueDate", render: (value) => value ? new Date(value).toLocaleDateString() : "-" },
-    { header: "Kho", accessor: "warehouse", render: (value) => value?.name || "-" },
-    { header: "Loại xuất", accessor: "issueType" },
-    { header: "Trạng thái", accessor: "status" },
-    { header: "Tổng tiền", accessor: "totalAmount", render: (value) => `${value?.toLocaleString() || 0} đ` },
+    {
+      header: "Ngày xuất",
+      accessor: "issueDate",
+      render: (value) =>
+        value ? new Date(value).toLocaleDateString("vi-VN") : "-",
+    },
+    {
+      header: "Kho",
+      accessor: "warehouse",
+      render: (value) => value?.name || "-",
+    },
+    {
+      header: "Loại xuất",
+      accessor: "issueType",
+      render: (value) => (value === "SALE" ? "Bán hàng" : "Sản xuất"),
+    },
+    {
+      header: "Trạng thái",
+      accessor: "status",
+      render: (value) => getStatusBadge(value),
+    },
+    {
+      header: "Tổng tiền",
+      accessor: "totalAmount",
+      render: (value) => `${value?.toLocaleString() || 0} đ`,
+    },
   ];
+
+  const selectedWarehouse = warehouses.find(
+    (w) => w._id === formData.warehouse
+  );
+  const isFinishedProductWarehouse = selectedWarehouse?.type === "THANH_PHAM";
 
   if (loading) {
     return (
@@ -47,16 +393,480 @@ export default function GoodsIssues() {
     <div>
       <div className="flex justify-between items-center mb-6">
         <h1 className="text-2xl font-bold text-gray-900">Quản lý Phiếu xuất</h1>
-        <Button className="flex items-center gap-2">
+        <Button
+          onClick={() => handleOpenModal()}
+          className="flex items-center gap-2"
+        >
           <Plus className="w-4 h-4" />
           Tạo phiếu xuất
         </Button>
       </div>
 
       <div className="bg-white rounded-lg shadow">
-        <Table columns={columns} data={issues} />
+        <Table
+          columns={columns}
+          data={issues}
+          actions={(row) => (
+            <div className="flex gap-2">
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleOpenModal(row);
+                }}
+                className="text-blue-600 hover:text-blue-800"
+                title="Xem/Sửa"
+              >
+                <Eye className="w-4 h-4" />
+              </button>
+              {(row.status === "DRAFT" || row.status === "PENDING") && (
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleApprove(row._id);
+                  }}
+                  className="text-green-600 hover:text-green-800"
+                  title="Duyệt"
+                >
+                  <Check className="w-4 h-4" />
+                </button>
+              )}
+              {(row.status === "APPROVED" || row.status === "IN_PROGRESS") && (
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleComplete(row._id);
+                  }}
+                  className="text-purple-600 hover:text-purple-800"
+                  title="Hoàn thành (Thủ kho)"
+                >
+                  <Check className="w-4 h-4" />
+                </button>
+              )}
+              {row.status === "DRAFT" && (
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleDelete(row._id);
+                  }}
+                  className="text-red-600 hover:text-red-800"
+                  title="Xóa"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+          )}
+        />
       </div>
+
+      <Modal
+        isOpen={isModalOpen}
+        onClose={handleCloseModal}
+        title={editingIssue ? "Chỉnh sửa phiếu xuất" : "Tạo phiếu xuất mới"}
+        size="xl"
+      >
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <div className="grid grid-cols-2 gap-4">
+            <Input
+              label="Số phiếu"
+              name="code"
+              value={formData.code}
+              onChange={(e) =>
+                setFormData({ ...formData, code: e.target.value.toUpperCase() })
+              }
+              placeholder="Để trống để tự động tạo"
+              disabled={!!editingIssue}
+            />
+
+            <Select
+              label="Kho xuất"
+              name="warehouse"
+              value={formData.warehouse}
+              onChange={(e) =>
+                setFormData({ ...formData, warehouse: e.target.value })
+              }
+              options={warehouses.map((w) => ({
+                value: w._id,
+                label: w.name,
+              }))}
+              error={errors.warehouse}
+              required
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-4">
+            <Input
+              label="Ngày xuất"
+              type="date"
+              name="issueDate"
+              value={formData.issueDate}
+              onChange={(e) =>
+                setFormData({ ...formData, issueDate: e.target.value })
+              }
+              error={errors.issueDate}
+              required
+            />
+
+            <Select
+              label="Loại xuất"
+              name="issueType"
+              value={formData.issueType}
+              onChange={(e) =>
+                setFormData({
+                  ...formData,
+                  issueType: e.target.value,
+                  agent: e.target.value === "SALE" ? formData.agent : "",
+                  productionOrder:
+                    e.target.value === "PRODUCTION"
+                      ? formData.productionOrder
+                      : "",
+                })
+              }
+              options={[
+                { value: "SALE", label: "Bán hàng" },
+                { value: "PRODUCTION", label: "Sản xuất" },
+              ]}
+              error={errors.issueType}
+              required
+            />
+          </div>
+
+          {formData.issueType === "SALE" ? (
+            <div>
+              <div className="grid grid-cols-2 gap-4 mb-4">
+                <Select
+                  label="Đại lý"
+                  name="agent"
+                  value={formData.agent}
+                  onChange={(e) =>
+                    setFormData({ ...formData, agent: e.target.value })
+                  }
+                  options={agents.map((a) => ({
+                    value: a._id,
+                    label: a.name,
+                  }))}
+                  placeholder="Chọn đại lý (tùy chọn)"
+                />
+
+                {isFinishedProductWarehouse && (
+                  <div className="grid grid-cols-2 gap-4">
+                    <Input
+                      label="Số lệnh bán hàng"
+                      name="salesOrder"
+                      value={formData.salesOrder}
+                      onChange={(e) =>
+                        setFormData({ ...formData, salesOrder: e.target.value })
+                      }
+                      error={errors.salesOrder}
+                      required={isFinishedProductWarehouse}
+                      placeholder="Lệnh từ phòng kinh doanh"
+                    />
+                    <Input
+                      label="Ngày lệnh"
+                      type="date"
+                      name="salesOrderDate"
+                      value={formData.salesOrderDate}
+                      onChange={(e) =>
+                        setFormData({
+                          ...formData,
+                          salesOrderDate: e.target.value,
+                        })
+                      }
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div>
+              {!isFinishedProductWarehouse && (
+                <div>
+                  <Select
+                    label="Lệnh sản xuất"
+                    name="productionOrder"
+                    value={formData.productionOrder}
+                    onChange={(e) => {
+                      const selectedOrder = productionOrders.find(
+                        (po) => po._id === e.target.value
+                      );
+                      setFormData({
+                        ...formData,
+                        productionOrder: e.target.value,
+                        // Tự động điền thông tin từ lệnh sản xuất
+                        receiver: selectedOrder?.receiver || formData.receiver,
+                        receiverAddress:
+                          selectedOrder?.workshopAddress ||
+                          formData.receiverAddress,
+                        receiverPhone:
+                          selectedOrder?.receiverPhone ||
+                          formData.receiverPhone,
+                      });
+                    }}
+                    options={[
+                      { value: "", label: "Chọn lệnh sản xuất" },
+                      ...productionOrders
+                        .filter(
+                          (po) =>
+                            !formData.warehouse ||
+                            po.warehouse?._id === formData.warehouse
+                        )
+                        .map((po) => ({
+                          value: po._id,
+                          label: `${po.code} - ${po.workshop} (${
+                            po.orderDate
+                              ? new Date(po.orderDate).toLocaleDateString(
+                                  "vi-VN"
+                                )
+                              : ""
+                          })`,
+                        })),
+                    ]}
+                    error={errors.productionOrder}
+                    required
+                  />
+                  {formData.productionOrder && (
+                    <div className="mt-2 p-2 bg-blue-50 rounded text-sm">
+                      <p className="text-gray-600">
+                        <strong>Phân xưởng:</strong>{" "}
+                        {
+                          productionOrders.find(
+                            (po) => po._id === formData.productionOrder
+                          )?.workshop
+                        }
+                      </p>
+                      <p className="text-gray-600">
+                        <strong>Người nhận:</strong>{" "}
+                        {
+                          productionOrders.find(
+                            (po) => po._id === formData.productionOrder
+                          )?.receiver
+                        }
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="grid grid-cols-3 gap-4">
+            <Input
+              label="Họ tên người nhận"
+              name="receiver"
+              value={formData.receiver}
+              onChange={(e) =>
+                setFormData({ ...formData, receiver: e.target.value })
+              }
+              error={errors.receiver}
+              required
+            />
+
+            <Input
+              label="Địa chỉ"
+              name="receiverAddress"
+              value={formData.receiverAddress}
+              onChange={(e) =>
+                setFormData({ ...formData, receiverAddress: e.target.value })
+              }
+            />
+
+            <Input
+              label="Số điện thoại"
+              name="receiverPhone"
+              value={formData.receiverPhone}
+              onChange={(e) =>
+                setFormData({ ...formData, receiverPhone: e.target.value })
+              }
+            />
+          </div>
+
+          <Input
+            label="Số hợp đồng đại lý"
+            name="contractNumber"
+            value={formData.contractNumber}
+            onChange={(e) =>
+              setFormData({ ...formData, contractNumber: e.target.value })
+            }
+          />
+
+          {/* Danh sách sản phẩm */}
+          <div className="border-t pt-4">
+            <h3 className="text-lg font-semibold mb-4">Danh sách sản phẩm</h3>
+            {errors.items && (
+              <p className="text-sm text-red-600 mb-2">{errors.items}</p>
+            )}
+
+            <div className="grid grid-cols-4 gap-4 mb-4">
+              <Select
+                label="Sản phẩm"
+                name="product"
+                value={selectedProduct.product}
+                onChange={(e) =>
+                  setSelectedProduct({
+                    ...selectedProduct,
+                    product: e.target.value,
+                  })
+                }
+                options={products.map((p) => ({
+                  value: p._id,
+                  label: `${p.code} - ${p.name}`,
+                }))}
+                placeholder="Chọn sản phẩm"
+              />
+              <Input
+                label="Số lượng"
+                type="number"
+                name="quantity"
+                value={selectedProduct.quantity}
+                onChange={(e) =>
+                  setSelectedProduct({
+                    ...selectedProduct,
+                    quantity: e.target.value,
+                  })
+                }
+                min="1"
+                placeholder="Số lượng"
+              />
+              <Input
+                label="Đơn giá"
+                type="number"
+                name="price"
+                value={selectedProduct.price}
+                onChange={(e) =>
+                  setSelectedProduct({
+                    ...selectedProduct,
+                    price: e.target.value,
+                  })
+                }
+                min="0"
+                placeholder="Đơn giá"
+              />
+              <div className="flex items-end">
+                <Button
+                  type="button"
+                  onClick={handleAddItem}
+                  className="w-full"
+                >
+                  Thêm
+                </Button>
+              </div>
+            </div>
+
+            {formData.items.length > 0 && (
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead className="bg-gray-50">
+                    <tr>
+                      <th className="px-4 py-2 text-left">Sản phẩm</th>
+                      <th className="px-4 py-2 text-right">Số lượng</th>
+                      <th className="px-4 py-2 text-right">Đơn giá</th>
+                      <th className="px-4 py-2 text-right">Thành tiền</th>
+                      <th className="px-4 py-2 text-center">Thao tác</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {formData.items.map((item, index) => {
+                      const product = products.find(
+                        (p) => p._id === item.product
+                      );
+                      return (
+                        <tr key={index} className="border-b">
+                          <td className="px-4 py-2">
+                            {product
+                              ? `${product.code} - ${product.name}`
+                              : "-"}
+                          </td>
+                          <td className="px-4 py-2 text-right">
+                            {item.quantity?.toLocaleString()}
+                          </td>
+                          <td className="px-4 py-2 text-right">
+                            {item.price?.toLocaleString()} đ
+                          </td>
+                          <td className="px-4 py-2 text-right font-semibold">
+                            {item.amount?.toLocaleString()} đ
+                          </td>
+                          <td className="px-4 py-2 text-center">
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveItem(index)}
+                              className="text-red-600 hover:text-red-800"
+                            >
+                              <X className="w-4 h-4" />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                  <tfoot className="bg-gray-50">
+                    <tr>
+                      <td colSpan="3" className="px-4 py-2 text-right">
+                        Tổng tiền:
+                      </td>
+                      <td className="px-4 py-2 text-right font-semibold">
+                        {calculateTotal().toLocaleString()} đ
+                      </td>
+                      <td></td>
+                    </tr>
+                    <tr>
+                      <td colSpan="2" className="px-4 py-2 text-right">
+                        Chiết khấu (%):
+                      </td>
+                      <td className="px-4 py-2">
+                        <Input
+                          type="number"
+                          name="discount"
+                          value={formData.discount}
+                          onChange={(e) =>
+                            setFormData({
+                              ...formData,
+                              discount: Number(e.target.value) || 0,
+                            })
+                          }
+                          min="0"
+                          max="100"
+                          className="w-24"
+                        />
+                      </td>
+                      <td className="px-4 py-2 text-right">
+                        {calculateDiscountAmount().toLocaleString()} đ
+                      </td>
+                      <td></td>
+                    </tr>
+                    <tr className="font-bold">
+                      <td colSpan="3" className="px-4 py-2 text-right">
+                        Thành tiền:
+                      </td>
+                      <td className="px-4 py-2 text-right">
+                        {calculateFinalAmount().toLocaleString()} đ
+                      </td>
+                      <td></td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            )}
+          </div>
+
+          <Input
+            label="Ghi chú"
+            name="note"
+            value={formData.note}
+            onChange={(e) => setFormData({ ...formData, note: e.target.value })}
+            type="textarea"
+            rows="3"
+          />
+
+          <div className="flex justify-end gap-3 pt-4">
+            <Button type="button" variant="outline" onClick={handleCloseModal}>
+              Hủy
+            </Button>
+            <Button type="submit" variant="primary">
+              {editingIssue ? "Cập nhật" : "Tạo phiếu"}
+            </Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }
-

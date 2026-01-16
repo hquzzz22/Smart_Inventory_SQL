@@ -76,7 +76,7 @@ const purchaseOrderSchema = new mongoose.Schema(
     status: {
       type: String,
       enum: Object.values(PURCHASE_ORDER_STATUS),
-      default: PURCHASE_ORDER_STATUS.DRAFT,
+      default: PURCHASE_ORDER_STATUS.PENDING,
     },
     createdBy: {
       type: mongoose.Schema.Types.ObjectId,
@@ -108,7 +108,7 @@ const purchaseOrderSchema = new mongoose.Schema(
 );
 
 // Index
-purchaseOrderSchema.index({ code: 1 });
+// code đã có unique: true nên không cần index riêng
 purchaseOrderSchema.index({ supplier: 1 });
 purchaseOrderSchema.index({ agent: 1 });
 purchaseOrderSchema.index({ warehouse: 1 });
@@ -118,7 +118,7 @@ purchaseOrderSchema.index({ status: 1 });
 purchaseOrderSchema.index({ orderDate: -1 });
 
 // Xử lý dữ liệu trước khi save
-purchaseOrderSchema.pre("save", function (next) {
+purchaseOrderSchema.pre("save", async function () {
   // Xử lý các trường ObjectId rỗng
   if (this.supplier === "" || this.supplier === null) {
     this.supplier = undefined;
@@ -142,7 +142,6 @@ purchaseOrderSchema.pre("save", function (next) {
   } else {
     this.totalAmount = 0;
   }
-  next();
 });
 
 module.exports = mongoose.model("PurchaseOrder", purchaseOrderSchema);

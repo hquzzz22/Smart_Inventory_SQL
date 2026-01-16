@@ -29,6 +29,16 @@ const PURCHASE_ORDER_STATUS = {
   CANCELLED: "CANCELLED", // Đã hủy
 };
 
+// Trạng thái lệnh sản xuất
+const PRODUCTION_ORDER_STATUS = {
+  DRAFT: "DRAFT", // Nháp
+  PENDING: "PENDING", // Chờ duyệt
+  APPROVED: "APPROVED", // Đã duyệt (ban giám đốc)
+  IN_PROGRESS: "IN_PROGRESS", // Đang sản xuất
+  COMPLETED: "COMPLETED", // Hoàn thành
+  CANCELLED: "CANCELLED", // Đã hủy
+};
+
 // Trạng thái phiếu nhập kho
 const GOODS_RECEIPT_STATUS = {
   DRAFT: "DRAFT", // Nháp
@@ -128,6 +138,7 @@ module.exports = {
   WAREHOUSE_TYPES,
   USER_ROLES,
   PURCHASE_ORDER_STATUS,
+  PRODUCTION_ORDER_STATUS,
   GOODS_RECEIPT_STATUS,
   GOODS_ISSUE_STATUS,
   PAYMENT_STATUS,

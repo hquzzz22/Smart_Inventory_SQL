@@ -96,12 +96,12 @@ const productSchema = new mongoose.Schema(
 );
 
 // Index để tối ưu query
-productSchema.index({ code: 1 });
+// code đã có unique: true nên không cần index riêng
 productSchema.index({ name: "text" });
 productSchema.index({ category: 1 });
 productSchema.index({ warehouse: 1 });
 productSchema.index({ currentStock: 1 });
-productSchema.index({ barcode: 1 });
+productSchema.index({ barcode: 1, sparse: true });
 
 // Virtual để kiểm tra trạng thái tồn kho
 productSchema.virtual("stockStatus").get(function () {
@@ -114,8 +114,8 @@ productSchema.virtual("stockStatus").get(function () {
 });
 
 // Middleware để validate minStock < maxStock
-// Sử dụng dạng không dùng next để tránh lỗi "next is not a function" trên Mongoose mới
-productSchema.pre("save", function () {
+// Sử dụng async function để đồng nhất với các model khác
+productSchema.pre("save", async function () {
   if (this.minStock > this.maxStock) {
     throw new Error("Mức tồn kho tối thiểu không được lớn hơn mức tối đa");
   }

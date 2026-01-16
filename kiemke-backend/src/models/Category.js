@@ -38,7 +38,7 @@ const categorySchema = new mongoose.Schema(
 );
 
 // Index
-categorySchema.index({ code: 1 });
+// code đã có unique: true nên không cần index riêng
 categorySchema.index({ parent: 1 });
 
 // Virtual để lấy danh mục con

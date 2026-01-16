@@ -19,6 +19,7 @@ const getAll = asyncHandler(async (req, res) => {
     .populate("agent", "name code")
     .populate("warehouse", "name code type")
     .populate("sourceWarehouse", "name code type")
+    .populate("items.product", "name code unit price")
     .populate("createdBy", "fullName username")
     .limit(limit * 1)
     .skip((page - 1) * limit)
@@ -55,7 +56,7 @@ const create = asyncHandler(async (req, res) => {
   const orderData = {
     ...req.body,
     createdBy: req.user.id,
-    status: req.body.status || "DRAFT",
+    status: req.body.status || "PENDING",
   };
 
   // Convert date strings to Date objects

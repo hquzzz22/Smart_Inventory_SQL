@@ -98,7 +98,7 @@ const agentSchema = new mongoose.Schema(
 );
 
 // Index
-agentSchema.index({ code: 1 });
+// code đã có unique: true nên không cần index riêng
 agentSchema.index({ name: "text" });
 agentSchema.index({ contractNumber: 1 });
 agentSchema.index({ isActive: 1 });

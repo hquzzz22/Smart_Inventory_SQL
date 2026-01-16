@@ -108,13 +108,13 @@ const stockTakingSchema = new mongoose.Schema(
 );
 
 // Index
-stockTakingSchema.index({ code: 1 });
+// code đã có unique: true nên không cần index riêng
 stockTakingSchema.index({ warehouse: 1 });
 stockTakingSchema.index({ status: 1 });
 stockTakingSchema.index({ stockTakingDate: -1 });
 
 // Tính toán chênh lệch trước khi save
-stockTakingSchema.pre("save", function (next) {
+stockTakingSchema.pre("save", async function () {
   this.totalDifference = 0;
   this.totalDifferenceValue = 0;
 
@@ -125,8 +125,6 @@ stockTakingSchema.pre("save", function (next) {
     this.totalDifference += item.difference;
     this.totalDifferenceValue += item.differenceValue;
   });
-
-  next();
 });
 
 // Virtual để kiểm tra có chênh lệch không

@@ -95,10 +95,7 @@ const userValidation = {
         "DIRECTOR",
       ])
       .withMessage("Vai trò không hợp lệ"),
-    body("warehouse")
-      .optional()
-      .isMongoId()
-      .withMessage("ID kho không hợp lệ"),
+    body("warehouse").optional().isMongoId().withMessage("ID kho không hợp lệ"),
   ],
 };
 
@@ -246,14 +243,12 @@ const goodsIssueValidation = {
   ],
 };
 
-// Validation cho MongoDB ObjectId
-const mongoIdValidation = [
-  param("id").isMongoId().withMessage("ID không hợp lệ"),
-];
-
 // Helper để tạo validation đơn giản
 const createSimpleValidation = () => ({
-  getAll: [query("page").optional().isInt({ min: 1 }), query("limit").optional().isInt({ min: 1 })],
+  getAll: [
+    query("page").optional().isInt({ min: 1 }),
+    query("limit").optional().isInt({ min: 1 }),
+  ],
   getById: [param("id").isMongoId().withMessage("ID không hợp lệ")],
   create: [],
   update: [param("id").isMongoId().withMessage("ID không hợp lệ")],
@@ -304,49 +299,118 @@ const agentValidation = createSimpleValidation();
 agentValidation.create = [
   body("code").trim().notEmpty().withMessage("Vui lòng nhập mã đại lý"),
   body("name").trim().notEmpty().withMessage("Vui lòng nhập tên đại lý"),
-  body("phone").trim().notEmpty().withMessage("Vui lòng nhập số điện thoại")
-    .matches(/^[0-9]{10,11}$/).withMessage("Số điện thoại không hợp lệ"),
+  body("phone")
+    .trim()
+    .notEmpty()
+    .withMessage("Vui lòng nhập số điện thoại")
+    .matches(/^[0-9]{10,11}$/)
+    .withMessage("Số điện thoại không hợp lệ"),
   body("address").trim().notEmpty().withMessage("Vui lòng nhập địa chỉ"),
   body("email").optional().isEmail().withMessage("Email không hợp lệ"),
-  body("representative.name").trim().notEmpty().withMessage("Vui lòng nhập tên người đại diện"),
-  body("representative.idCard").trim().notEmpty().withMessage("Vui lòng nhập CMND/CCCD"),
+  body("representative.name")
+    .trim()
+    .notEmpty()
+    .withMessage("Vui lòng nhập tên người đại diện"),
+  body("representative.idCard")
+    .trim()
+    .notEmpty()
+    .withMessage("Vui lòng nhập CMND/CCCD"),
   body("representative.phone").optional().trim(),
-  body("representative.email").optional().isEmail().withMessage("Email người đại diện không hợp lệ"),
+  body("representative.email")
+    .optional()
+    .isEmail()
+    .withMessage("Email người đại diện không hợp lệ"),
   body("taxCode").optional().trim(),
   body("contractNumber").optional().trim(),
-  body("contractDate").optional().isISO8601().withMessage("Ngày ký hợp đồng không hợp lệ"),
-  body("discountRate").optional().isFloat({ min: 0, max: 100 }).withMessage("Tỷ lệ chiết khấu phải từ 0 đến 100"),
-  body("creditLimit").optional().isFloat({ min: 0 }).withMessage("Hạn mức tín dụng phải lớn hơn hoặc bằng 0"),
+  body("contractDate")
+    .optional()
+    .isISO8601()
+    .withMessage("Ngày ký hợp đồng không hợp lệ"),
+  body("discountRate")
+    .optional()
+    .isFloat({ min: 0, max: 100 })
+    .withMessage("Tỷ lệ chiết khấu phải từ 0 đến 100"),
+  body("creditLimit")
+    .optional()
+    .isFloat({ min: 0 })
+    .withMessage("Hạn mức tín dụng phải lớn hơn hoặc bằng 0"),
 ];
 
 // PurchaseOrder validation
 const purchaseOrderValidation = createSimpleValidation();
 purchaseOrderValidation.create = [
   body("code").notEmpty().withMessage("Vui lòng nhập số đơn đặt hàng"),
-  body("orderType").isIn(["SUPPLIER", "AGENT"]).withMessage("Loại đơn hàng không hợp lệ"),
-  body("supplier").optional().isMongoId().withMessage("ID nhà cung cấp không hợp lệ"),
+  body("orderType")
+    .isIn(["SUPPLIER", "AGENT"])
+    .withMessage("Loại đơn hàng không hợp lệ"),
+  body("supplier")
+    .optional()
+    .isMongoId()
+    .withMessage("ID nhà cung cấp không hợp lệ"),
   body("agent").optional().isMongoId().withMessage("ID đại lý không hợp lệ"),
   body("warehouse").isMongoId().withMessage("ID kho không hợp lệ"),
-  body("sourceWarehouse").optional().isMongoId().withMessage("ID kho nguồn không hợp lệ"),
-  body("orderDate").optional().isISO8601().withMessage("Ngày đặt hàng không hợp lệ"),
-  body("expectedDate").isISO8601().withMessage("Ngày dự kiến nhận hàng không hợp lệ"),
+  body("sourceWarehouse")
+    .optional()
+    .isMongoId()
+    .withMessage("ID kho nguồn không hợp lệ"),
+  body("orderDate")
+    .optional()
+    .isISO8601()
+    .withMessage("Ngày đặt hàng không hợp lệ"),
+  body("expectedDate")
+    .isISO8601()
+    .withMessage("Ngày dự kiến nhận hàng không hợp lệ"),
   body("items").isArray({ min: 1 }).withMessage("Phải có ít nhất 1 mặt hàng"),
   body("items.*.product").isMongoId().withMessage("ID sản phẩm không hợp lệ"),
-  body("items.*.quantity").isFloat({ min: 0.01 }).withMessage("Số lượng phải lớn hơn 0"),
-  body("items.*.price").isFloat({ min: 0 }).withMessage("Đơn giá phải lớn hơn hoặc bằng 0"),
-  body().custom((value, { req }) => {
-    if (value.orderType === "SUPPLIER") {
-      if (!value.supplier) {
+  body("items.*.quantity")
+    .isFloat({ min: 0.01 })
+    .withMessage("Số lượng phải lớn hơn 0"),
+  body("items.*.price")
+    .isFloat({ min: 0 })
+    .withMessage("Đơn giá phải lớn hơn hoặc bằng 0"),
+  body("orderType").custom((orderType, { req }) => {
+    if (orderType === "SUPPLIER") {
+      if (!req.body.supplier) {
         throw new Error("Đơn hàng từ nhà cung cấp phải có nhà cung cấp");
       }
     }
-    if (value.orderType === "AGENT") {
-      if (!value.agent) {
+    if (orderType === "AGENT") {
+      if (!req.body.agent) {
         throw new Error("Đơn hàng từ đại lý phải có đại lý");
       }
     }
     return true;
   }),
+];
+
+// ProductionOrder validation
+const productionOrderValidation = createSimpleValidation();
+productionOrderValidation.create = [
+  body("code").notEmpty().withMessage("Vui lòng nhập số lệnh sản xuất"),
+  body("warehouse").isMongoId().withMessage("ID kho không hợp lệ"),
+  body("workshop")
+    .trim()
+    .notEmpty()
+    .withMessage("Vui lòng nhập tên phân xưởng"),
+  body("receiver")
+    .trim()
+    .notEmpty()
+    .withMessage("Vui lòng nhập họ tên người nhận"),
+  body("orderDate")
+    .optional()
+    .isISO8601()
+    .withMessage("Ngày lệnh không hợp lệ"),
+  body("expectedDate")
+    .isISO8601()
+    .withMessage("Ngày dự kiến xuất hàng không hợp lệ"),
+  body("items").isArray({ min: 1 }).withMessage("Phải có ít nhất 1 mặt hàng"),
+  body("items.*.product").isMongoId().withMessage("ID sản phẩm không hợp lệ"),
+  body("items.*.quantity")
+    .isFloat({ min: 0.01 })
+    .withMessage("Số lượng phải lớn hơn 0"),
+  body("items.*.price")
+    .isFloat({ min: 0 })
+    .withMessage("Đơn giá phải lớn hơn hoặc bằng 0"),
 ];
 
 // Inventory validation
@@ -377,10 +441,10 @@ module.exports = {
   supplierValidation,
   agentValidation,
   purchaseOrderValidation,
+  productionOrderValidation,
   goodsReceiptValidation,
   goodsIssueValidation,
   inventoryValidation,
   stockTakingValidation,
   reportValidation,
-  mongoIdValidation,
 };

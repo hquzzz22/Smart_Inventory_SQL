@@ -12,6 +12,7 @@ import {
   ClipboardList,
   BarChart3,
   UserCog,
+  Factory,
 } from "lucide-react";
 import { NavLink } from "react-router-dom";
 import { useAuth } from "../../contexts/AuthContext";
@@ -61,6 +62,12 @@ const menuItems = [
     roles: ["ADMIN", "MANAGER", "SUPPLY"],
   },
   {
+    path: "/production-orders",
+    icon: Factory,
+    label: "Lệnh sản xuất",
+    roles: ["ADMIN", "MANAGER", "SUPPLY", "DIRECTOR"],
+  },
+  {
     path: "/goods-receipts",
     icon: ArrowDownCircle,
     label: "Phiếu nhập",
@@ -101,8 +108,8 @@ export default function Sidebar() {
   });
 
   return (
-    <aside className="w-64 bg-gray-900 min-h-screen">
-      <nav className="p-4">
+    <aside className="w-64 bg-gray-900 h-full flex flex-col">
+      <nav className="p-4 flex-1 overflow-y-auto">
         <ul className="space-y-2">
           {filteredMenuItems.map((item) => {
             const Icon = item.icon;
@@ -129,4 +136,3 @@ export default function Sidebar() {
     </aside>
   );
 }
-

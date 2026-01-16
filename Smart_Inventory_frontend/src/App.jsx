@@ -12,6 +12,7 @@ import Suppliers from "./pages/Suppliers";
 import Agents from "./pages/Agents";
 import Users from "./pages/Users";
 import PurchaseOrders from "./pages/PurchaseOrders";
+import ProductionOrders from "./pages/ProductionOrders";
 import GoodsReceipts from "./pages/GoodsReceipts";
 import GoodsIssues from "./pages/GoodsIssues";
 import StockTaking from "./pages/StockTaking";
@@ -103,6 +104,16 @@ function AppRoutes() {
           <ProtectedRoute>
             <MainLayout>
               <PurchaseOrders />
+            </MainLayout>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/production-orders"
+        element={
+          <ProtectedRoute>
+            <MainLayout>
+              <ProductionOrders />
             </MainLayout>
           </ProtectedRoute>
         }

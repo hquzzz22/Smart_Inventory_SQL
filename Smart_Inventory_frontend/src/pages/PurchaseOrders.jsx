@@ -14,7 +14,7 @@ const ORDER_TYPES = [
 
 const ORDER_STATUS = [
   { value: "DRAFT", label: "Nháp" },
-  { value: "PENDING", label: "Chờ duyệt" },
+  { value: "PENDING", label: "Chờ xử lý" },
   { value: "APPROVED", label: "Đã duyệt" },
   { value: "ORDERED", label: "Đã đặt hàng" },
   { value: "RECEIVED", label: "Đã nhận hàng" },
@@ -40,7 +40,7 @@ export default function PurchaseOrders() {
     orderDate: new Date().toISOString().split("T")[0],
     expectedDate: "",
     items: [],
-    status: "DRAFT",
+    status: "PENDING",
     note: "",
   });
   const [errors, setErrors] = useState({});
@@ -119,7 +119,7 @@ export default function PurchaseOrders() {
               note: item.note || "",
             }))
           : [],
-        status: order.status || "DRAFT",
+        status: order.status || "PENDING",
         note: order.note || "",
       });
     } else {
@@ -134,7 +134,7 @@ export default function PurchaseOrders() {
         orderDate: new Date().toISOString().split("T")[0],
         expectedDate: "",
         items: [],
-        status: "DRAFT",
+        status: "PENDING",
         note: "",
       });
     }
@@ -155,7 +155,7 @@ export default function PurchaseOrders() {
       orderDate: new Date().toISOString().split("T")[0],
       expectedDate: "",
       items: [],
-      status: "DRAFT",
+      status: "PENDING",
       note: "",
     });
     setErrors({});
