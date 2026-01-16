@@ -19,6 +19,7 @@ import GoodsIssues from "./pages/GoodsIssues";
 import StockTaking from "./pages/StockTaking";
 import InventoryCards from "./pages/InventoryCards";
 import Reports from "./pages/Reports";
+import InventoryMovementReport from "./pages/InventoryMovementReport";
 
 function AppRoutes() {
   const { isAuthenticated } = useAuth();
@@ -175,6 +176,16 @@ function AppRoutes() {
           <ProtectedRoute>
             <MainLayout>
               <Reports />
+            </MainLayout>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/inventory-movement-report"
+        element={
+          <ProtectedRoute>
+            <MainLayout>
+              <InventoryMovementReport />
             </MainLayout>
           </ProtectedRoute>
         }

@@ -103,6 +103,12 @@ const menuItems = [
     label: "Báo cáo",
     roles: ["ADMIN", "MANAGER", "ACCOUNTANT"],
   },
+  {
+    path: "/inventory-movement-report",
+    icon: FileText,
+    label: "Báo cáo biến động kho",
+    roles: ["ADMIN", "MANAGER", "DIRECTOR"],
+  },
 ];
 
 export default function Sidebar() {
