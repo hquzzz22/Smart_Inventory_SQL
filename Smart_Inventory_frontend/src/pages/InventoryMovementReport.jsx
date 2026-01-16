@@ -7,6 +7,10 @@ import Button from "../components/Button";
 import Input from "../components/Input";
 import Select from "../components/Select";
 import { Download, FileText, Calendar, RefreshCw } from "lucide-react";
+import {
+  exportInventoryMovementReportToExcel,
+  exportInventoryMovementReportToPDF,
+} from "../utils/exportReport";
 
 const PERIOD_OPTIONS = [
   { value: "DAY", label: "Theo ngày" },
@@ -134,13 +138,11 @@ export default function InventoryMovementReport() {
   };
 
   const handleExportPDF = () => {
-    // TODO: Implement PDF export
-    alert("Tính năng xuất PDF đang được phát triển");
+    exportInventoryMovementReportToPDF(reportData, user);
   };
 
   const handleExportExcel = () => {
-    // TODO: Implement Excel export
-    alert("Tính năng xuất Excel đang được phát triển");
+    exportInventoryMovementReportToExcel(reportData, user);
   };
 
   const formatDate = (date) => {
@@ -401,4 +403,5 @@ export default function InventoryMovementReport() {
     </div>
   );
 }
+
 

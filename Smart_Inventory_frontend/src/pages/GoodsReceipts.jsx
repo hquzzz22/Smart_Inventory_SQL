@@ -7,7 +7,8 @@ import Button from "../components/Button";
 import Modal from "../components/Modal";
 import Input from "../components/Input";
 import Select from "../components/Select";
-import { Plus, Edit, Trash2, Check, X, Eye } from "lucide-react";
+import { Plus, Edit, Trash2, Check, X, Eye, Printer } from "lucide-react";
+import PrintReceipt from "../components/PrintReceipt";
 
 export default function GoodsReceipts() {
   const { user } = useAuth();
@@ -48,6 +49,19 @@ export default function GoodsReceipts() {
     quantity: "",
     price: "",
   });
+  const [printingReceipt, setPrintingReceipt] = useState(null);
+  
+  const handlePrintReceipt = async (receipt) => {
+    try {
+      // Fetch full receipt data with populated product info
+      const response = await api.get(`/goods-receipts/${receipt._id}`);
+      setPrintingReceipt(response.data?.data || receipt);
+    } catch (error) {
+      console.error("Error fetching receipt for print:", error);
+      // Fallback to use receipt data as is
+      setPrintingReceipt(receipt);
+    }
+  };
 
   useEffect(() => {
     fetchData();
@@ -549,6 +563,16 @@ export default function GoodsReceipts() {
                 title="Xem/Sửa"
               >
                 <Eye className="w-4 h-4" />
+              </button>
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handlePrintReceipt(row);
+                }}
+                className="text-orange-600 hover:text-orange-800"
+                title="In phiếu"
+              >
+                <Printer className="w-4 h-4" />
               </button>
               {row.status === "DRAFT" || row.status === "PENDING" ? (
                 <button
@@ -1160,6 +1184,14 @@ export default function GoodsReceipts() {
           </div>
         </form>
       </Modal>
+
+      {/* Print Receipt Modal */}
+      {printingReceipt && (
+        <PrintReceipt
+          receipt={printingReceipt}
+          onClose={() => setPrintingReceipt(null)}
+        />
+      )}
     </div>
   );
 }

@@ -7,7 +7,8 @@ import Button from "../components/Button";
 import Modal from "../components/Modal";
 import Input from "../components/Input";
 import Select from "../components/Select";
-import { Plus, Edit, Trash2, Check, X, Eye, RefreshCw } from "lucide-react";
+import { Plus, Edit, Trash2, Check, X, Eye, RefreshCw, Printer } from "lucide-react";
+import PrintIssue from "../components/PrintIssue";
 
 export default function GoodsIssues() {
   const { user } = useAuth();
@@ -43,6 +44,19 @@ export default function GoodsIssues() {
     quantity: "",
     price: "",
   });
+  const [printingIssue, setPrintingIssue] = useState(null);
+  
+  const handlePrintIssue = async (issue) => {
+    try {
+      // Fetch full issue data with populated product info
+      const response = await api.get(`/goods-issues/${issue._id}`);
+      setPrintingIssue(response.data?.data || issue);
+    } catch (error) {
+      console.error("Error fetching issue for print:", error);
+      // Fallback to use issue data as is
+      setPrintingIssue(issue);
+    }
+  };
 
   useEffect(() => {
     fetchData();
@@ -641,6 +655,16 @@ export default function GoodsIssues() {
               >
                 <Eye className="w-4 h-4" />
               </button>
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handlePrintIssue(row);
+                }}
+                className="text-orange-600 hover:text-orange-800"
+                title="In phiếu"
+              >
+                <Printer className="w-4 h-4" />
+              </button>
               {canApproveIssue(row) && (
                 <button
                   onClick={(e) => {
@@ -1137,6 +1161,14 @@ export default function GoodsIssues() {
           </div>
         </form>
       </Modal>
+
+      {/* Print Issue Modal */}
+      {printingIssue && (
+        <PrintIssue
+          issue={printingIssue}
+          onClose={() => setPrintingIssue(null)}
+        />
+      )}
     </div>
   );
 }

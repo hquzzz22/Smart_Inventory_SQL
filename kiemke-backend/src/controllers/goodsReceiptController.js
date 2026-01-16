@@ -26,6 +26,7 @@ const getAll = asyncHandler(async (req, res) => {
     .populate("workshop", "name code address phone")
     .populate("purchaseOrder", "code")
     .populate("productionOrder", "code workshop")
+    .populate("items.product", "name code unit")
     .limit(limit * 1)
     .skip((page - 1) * limit)
     .sort({ createdAt: -1 });
