@@ -1,5 +1,7 @@
 import { useState, useEffect } from "react";
 import api from "../services/api";
+import { useAuth } from "../contexts/AuthContext";
+import { getFilteredWarehouses } from "../utils/warehouseFilter";
 import Table from "../components/Table";
 import Button from "../components/Button";
 import Modal from "../components/Modal";
@@ -8,8 +10,10 @@ import Select from "../components/Select";
 import { Plus, Edit, Trash2, Check, X, Eye } from "lucide-react";
 
 export default function GoodsReceipts() {
+  const { user } = useAuth();
   const [receipts, setReceipts] = useState([]);
   const [warehouses, setWarehouses] = useState([]);
+  const [allWarehouses, setAllWarehouses] = useState([]);
   const [suppliers, setSuppliers] = useState([]);
   const [workshops, setWorkshops] = useState([]);
   const [products, setProducts] = useState([]);
@@ -71,14 +75,39 @@ export default function GoodsReceipts() {
       ]);
 
       const receiptsData = receiptsRes.data?.data;
-      setReceipts(
-        Array.isArray(receiptsData)
-          ? receiptsData
-          : receiptsData?.receipts || []
-      );
+      let allReceipts = Array.isArray(receiptsData)
+        ? receiptsData
+        : receiptsData?.receipts || [];
+      
+      // Filter receipts theo quyền: chỉ hiển thị phiếu của kho mà user quản lý
+      if (user?.role === "MANAGER" || user?.role === "WAREHOUSE_KEEPER") {
+        if (user.warehouse) {
+          const userWarehouseId = 
+            typeof user.warehouse === "string" 
+              ? user.warehouse 
+              : user.warehouse._id || user.warehouse;
+          allReceipts = allReceipts.filter((receipt) => {
+            const receiptWarehouseId = 
+              typeof receipt.warehouse === "string"
+                ? receipt.warehouse
+                : receipt.warehouse?._id || receipt.warehouse;
+            return receiptWarehouseId === userWarehouseId;
+          });
+        } else {
+          // Nếu user không có kho được gán, không hiển thị phiếu nào
+          allReceipts = [];
+        }
+      }
+      // ADMIN và DIRECTOR thấy tất cả
+      
+      setReceipts(allReceipts);
 
       const warehousesData = warehousesRes.data?.data;
-      setWarehouses(warehousesData?.warehouses || warehousesData || []);
+      const allWarehousesList = warehousesData?.warehouses || warehousesData || [];
+      setAllWarehouses(allWarehousesList);
+      // Filter warehouses theo quyền người dùng
+      const filtered = getFilteredWarehouses(allWarehousesList, user);
+      setWarehouses(filtered);
 
       const suppliersData = suppliersRes.data?.data;
       setSuppliers(suppliersData?.suppliers || suppliersData || []);
@@ -107,7 +136,11 @@ export default function GoodsReceipts() {
       const allProductionOrders = Array.isArray(productionOrdersData)
         ? productionOrdersData
         : productionOrdersData?.orders || [];
-      setProductionOrders(allProductionOrders);
+      // Chỉ lấy lệnh sản xuất đã được xác nhận cho nhập kho thành phẩm
+      const confirmedOrders = allProductionOrders.filter(
+        (po) => po.confirmedForFinishedProductInput === true
+      );
+      setProductionOrders(confirmedOrders);
     } catch (error) {
       console.error("Error fetching data:", error);
     } finally {
@@ -145,9 +178,11 @@ export default function GoodsReceipts() {
       });
     } else {
       setEditingReceipt(null);
+      // Tự động chọn kho nếu user chỉ có 1 kho
+      const autoWarehouse = warehouses.length === 1 ? warehouses[0]._id : "";
       setFormData({
         code: "",
-        warehouse: "",
+        warehouse: autoWarehouse,
         receiptDate: new Date().toISOString().split("T")[0],
         sourceType: "SUPPLIER",
         supplier: "",
@@ -323,6 +358,20 @@ export default function GoodsReceipts() {
       console.log("Submitting payload:", payload);
 
       if (editingReceipt) {
+        // Cảnh báo Admin nếu chỉnh sửa phiếu đã hoàn thành
+        if (
+          editingReceipt.status === "COMPLETED" &&
+          user?.role === "ADMIN"
+        ) {
+          if (
+            !confirm(
+              "Bạn đang chỉnh sửa phiếu nhập đã hoàn thành. Nếu thay đổi số lượng sản phẩm, tồn kho sẽ được điều chỉnh tự động. Bạn có muốn tiếp tục?"
+            )
+          ) {
+            setSubmitting(false);
+            return;
+          }
+        }
         const response = await api.put(`/goods-receipts/${editingReceipt._id}`, payload);
         console.log("Update response:", response);
         alert("Cập nhật phiếu nhập thành công!");

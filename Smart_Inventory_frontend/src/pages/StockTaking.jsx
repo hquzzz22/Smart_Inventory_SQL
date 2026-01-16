@@ -9,8 +9,10 @@ import Select from "../components/Select";
 import { Plus, Edit, Trash2, Eye, X } from "lucide-react";
 
 export default function StockTaking() {
+  const { user } = useAuth();
   const [stockTakings, setStockTakings] = useState([]);
   const [warehouses, setWarehouses] = useState([]);
+  const [allWarehouses, setAllWarehouses] = useState([]);
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -65,9 +67,11 @@ export default function StockTaking() {
       );
 
       const warehousesData = warehousesRes.data?.data;
-      setWarehouses(
-        warehousesData?.warehouses || warehousesData || []
-      );
+      const allWarehousesList = warehousesData?.warehouses || warehousesData || [];
+      setAllWarehouses(allWarehousesList);
+      // Filter warehouses theo quyền người dùng
+      const filtered = getFilteredWarehouses(allWarehousesList, user);
+      setWarehouses(filtered);
 
       const productsData = productsRes.data?.data;
       setProducts(productsData?.products || productsData || []);
@@ -94,9 +98,11 @@ export default function StockTaking() {
       });
     } else {
       setEditingStockTaking(null);
+      // Tự động chọn kho nếu user chỉ có 1 kho
+      const autoWarehouse = warehouses.length === 1 ? warehouses[0]._id : "";
       setFormData({
         code: "",
-        warehouse: "",
+        warehouse: autoWarehouse,
         stockTakingDate: new Date().toISOString().split("T")[0],
         items: [],
         reason: "",
@@ -421,6 +427,7 @@ export default function StockTaking() {
               onChange={(e) =>
                 setFormData({ ...formData, warehouse: e.target.value, items: [] })
               }
+              disabled={warehouses.length === 1 && !editingStockTaking}
               options={[
                 { value: "", label: "Chọn kho..." },
                 ...warehouses.map((w) => ({

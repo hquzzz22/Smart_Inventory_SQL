@@ -65,13 +65,13 @@ const menuItems = [
     path: "/purchase-orders",
     icon: ShoppingCart,
     label: "Đơn đặt hàng",
-    roles: ["ADMIN", "MANAGER", "SUPPLY"],
+    roles: ["ADMIN", "MANAGER", "SUPPLY", "DIRECTOR"],
   },
   {
     path: "/production-orders",
     icon: Factory,
     label: "Lệnh sản xuất",
-    roles: ["ADMIN", "MANAGER", "SUPPLY", "DIRECTOR"],
+    roles: ["ADMIN", "DIRECTOR"],
   },
   {
     path: "/goods-receipts",

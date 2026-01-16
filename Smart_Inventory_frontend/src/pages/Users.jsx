@@ -5,7 +5,8 @@ import Button from "../components/Button";
 import Modal from "../components/Modal";
 import Input from "../components/Input";
 import Select from "../components/Select";
-import { Plus, Edit, Trash2 } from "lucide-react";
+import Pagination from "../components/Pagination";
+import { Plus, Edit, Trash2, Search } from "lucide-react";
 
 // Định nghĩa các vai trò người dùng
 const USER_ROLES = [
@@ -34,25 +35,40 @@ export default function Users() {
     warehouse: "",
   });
   const [errors, setErrors] = useState({});
+  
+  // Pagination state
+  const [currentPage, setCurrentPage] = useState(1);
+  const [limit] = useState(10);
+  const [total, setTotal] = useState(0);
+  const [totalPages, setTotalPages] = useState(0);
+  const [search, setSearch] = useState("");
+  const [roleFilter, setRoleFilter] = useState("");
+  const [warehouseFilter, setWarehouseFilter] = useState("");
 
   useEffect(() => {
     fetchData();
-  }, []);
+  }, [currentPage, search, roleFilter, warehouseFilter]);
 
   const fetchData = async () => {
     try {
       setLoading(true);
+      const params = {
+        page: currentPage,
+        limit: limit,
+      };
+      if (search) params.search = search;
+      if (roleFilter) params.role = roleFilter;
+      if (warehouseFilter) params.warehouse = warehouseFilter;
+
       const [usersRes, warehousesRes] = await Promise.all([
-        api.get("/users"),
-        api.get("/warehouses"),
+        api.get("/users", { params }),
+        api.get("/warehouses", { params: { limit: 1000 } }),
       ]);
 
       const usersData = usersRes.data?.data;
-      setUsers(
-        Array.isArray(usersData)
-          ? usersData
-          : usersData?.users || []
-      );
+      setUsers(usersData?.users || []);
+      setTotal(usersData?.total || 0);
+      setTotalPages(usersData?.totalPages || 0);
 
       const warehousesData = warehousesRes.data?.data;
       setWarehouses(
@@ -64,6 +80,8 @@ export default function Users() {
       console.error("Error fetching data:", error);
       setUsers([]);
       setWarehouses([]);
+      setTotal(0);
+      setTotalPages(0);
     } finally {
       setLoading(false);
     }
@@ -196,6 +214,25 @@ export default function Users() {
     }
   };
 
+  const handlePageChange = (page) => {
+    setCurrentPage(page);
+  };
+
+  const handleSearch = (e) => {
+    setSearch(e.target.value);
+    setCurrentPage(1);
+  };
+
+  const handleRoleFilter = (e) => {
+    setRoleFilter(e.target.value);
+    setCurrentPage(1);
+  };
+
+  const handleWarehouseFilter = (e) => {
+    setWarehouseFilter(e.target.value);
+    setCurrentPage(1);
+  };
+
   const columns = [
     { header: "Tên đăng nhập", accessor: "username" },
     { header: "Họ tên", accessor: "fullName" },
@@ -252,6 +289,51 @@ export default function Users() {
         </Button>
       </div>
 
+      {/* Bộ lọc và tìm kiếm */}
+      <div className="bg-white rounded-lg shadow p-4 mb-6">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">
+              Tìm kiếm
+            </label>
+            <div className="relative">
+              <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 w-4 h-4 pointer-events-none" />
+              <input
+                type="text"
+                name="search"
+                value={search}
+                onChange={handleSearch}
+                placeholder="Nhập tên đăng nhập, họ tên hoặc email..."
+                className="w-full pl-10 pr-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+              />
+            </div>
+          </div>
+          <Select
+            label="Lọc theo vai trò"
+            name="roleFilter"
+            value={roleFilter}
+            onChange={handleRoleFilter}
+            options={[
+              { value: "", label: "Tất cả vai trò" },
+              ...USER_ROLES,
+            ]}
+          />
+          <Select
+            label="Lọc theo kho"
+            name="warehouseFilter"
+            value={warehouseFilter}
+            onChange={handleWarehouseFilter}
+            options={[
+              { value: "", label: "Tất cả kho" },
+              ...warehouses.map((w) => ({
+                value: w._id,
+                label: w.name,
+              })),
+            ]}
+          />
+        </div>
+      </div>
+
       <div className="bg-white rounded-lg shadow">
         <Table
           columns={columns}
@@ -278,6 +360,13 @@ export default function Users() {
               </button>
             </div>
           )}
+        />
+        <Pagination
+          currentPage={currentPage}
+          totalPages={totalPages}
+          total={total}
+          limit={limit}
+          onPageChange={handlePageChange}
         />
       </div>
 

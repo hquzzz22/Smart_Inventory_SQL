@@ -1,11 +1,13 @@
 import { useState, useEffect } from "react";
 import api from "../services/api";
+import { useAuth } from "../contexts/AuthContext";
+import { getFilteredWarehouses } from "../utils/warehouseFilter";
 import Table from "../components/Table";
 import Button from "../components/Button";
 import Modal from "../components/Modal";
 import Input from "../components/Input";
 import Select from "../components/Select";
-import { Plus, Edit, Trash2, X } from "lucide-react";
+import { Plus, Edit, Trash2, X, Check } from "lucide-react";
 
 const ORDER_TYPES = [
   { value: "SUPPLIER", label: "Từ nhà cung cấp" },
@@ -22,11 +24,13 @@ const ORDER_STATUS = [
 ];
 
 export default function PurchaseOrders() {
+  const { user } = useAuth();
   const [orders, setOrders] = useState([]);
   const [products, setProducts] = useState([]);
   const [suppliers, setSuppliers] = useState([]);
   const [agents, setAgents] = useState([]);
   const [warehouses, setWarehouses] = useState([]);
+  const [allWarehouses, setAllWarehouses] = useState([]);
   const [loading, setLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingOrder, setEditingOrder] = useState(null);
@@ -40,7 +44,7 @@ export default function PurchaseOrders() {
     orderDate: new Date().toISOString().split("T")[0],
     expectedDate: "",
     items: [],
-    status: "PENDING",
+    status: "DRAFT", // Mặc định DRAFT, khi tạo sẽ chuyển sang PENDING để chờ duyệt
     note: "",
   });
   const [errors, setErrors] = useState({});
@@ -82,11 +86,13 @@ export default function PurchaseOrders() {
       setAgents(Array.isArray(agentsData) ? agentsData : agentsData?.agents || []);
 
       const warehousesData = warehousesRes.data?.data;
-      setWarehouses(
-        Array.isArray(warehousesData)
-          ? warehousesData
-          : warehousesData?.warehouses || []
-      );
+      const allWarehousesList = Array.isArray(warehousesData)
+        ? warehousesData
+        : warehousesData?.warehouses || [];
+      setAllWarehouses(allWarehousesList);
+      // Filter warehouses theo quyền người dùng
+      const filtered = getFilteredWarehouses(allWarehousesList, user);
+      setWarehouses(filtered);
     } catch (error) {
       console.error("Error fetching data:", error);
     } finally {
@@ -124,17 +130,19 @@ export default function PurchaseOrders() {
       });
     } else {
       setEditingOrder(null);
+      // Tự động chọn kho nếu user chỉ có 1 kho
+      const autoWarehouse = warehouses.length === 1 ? warehouses[0]._id : "";
       setFormData({
         code: "",
         orderType: "SUPPLIER",
         supplier: "",
         agent: "",
-        warehouse: "",
+        warehouse: autoWarehouse,
         sourceWarehouse: "",
         orderDate: new Date().toISOString().split("T")[0],
         expectedDate: "",
         items: [],
-        status: "PENDING",
+        status: "DRAFT", // Mặc định DRAFT, khi tạo sẽ chuyển sang PENDING để chờ duyệt
         note: "",
       });
     }
@@ -155,7 +163,7 @@ export default function PurchaseOrders() {
       orderDate: new Date().toISOString().split("T")[0],
       expectedDate: "",
       items: [],
-      status: "PENDING",
+      status: "DRAFT", // Mặc định DRAFT
       note: "",
     });
     setErrors({});
@@ -284,6 +292,10 @@ export default function PurchaseOrders() {
       if (editingOrder) {
         await api.put(`/purchase-orders/${editingOrder._id}`, payload);
       } else {
+        // Khi tạo mới, nếu status là DRAFT thì chuyển sang PENDING để chờ duyệt
+        if (payload.status === "DRAFT" || payload.status === "PENDING") {
+          payload.status = "PENDING";
+        }
         await api.post("/purchase-orders", payload);
       }
 
@@ -304,6 +316,30 @@ export default function PurchaseOrders() {
     } catch (error) {
       alert(error.response?.data?.message || "Có lỗi xảy ra");
     }
+  };
+
+  const handleApprove = async (id) => {
+    if (!confirm("Bạn có chắc chắn muốn duyệt đơn đặt hàng này?")) return;
+    try {
+      await api.post(`/purchase-orders/${id}/approve`);
+      fetchData();
+    } catch (error) {
+      alert(error.response?.data?.message || "Có lỗi xảy ra");
+    }
+  };
+
+  // Kiểm tra xem user có quyền duyệt đơn đặt hàng không
+  // Chỉ ADMIN và DIRECTOR mới được duyệt đơn đặt hàng
+  const canApproveOrder = (order) => {
+    // Chỉ duyệt được khi status là PENDING hoặc DRAFT
+    if (order.status !== "PENDING" && order.status !== "DRAFT") {
+      return false;
+    }
+    // Chỉ ADMIN và DIRECTOR có quyền duyệt
+    if (user?.role === "ADMIN" || user?.role === "DIRECTOR") {
+      return true;
+    }
+    return false;
   };
 
   const getTotalAmount = () => {
@@ -405,24 +441,44 @@ export default function PurchaseOrders() {
           data={orders}
           actions={(row) => (
             <div className="flex gap-2">
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handleOpenModal(row);
-                }}
-                className="text-blue-600 hover:text-blue-800"
-              >
-                <Edit className="w-4 h-4" />
-              </button>
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handleDelete(row._id);
-                }}
-                className="text-red-600 hover:text-red-800"
-              >
-                <Trash2 className="w-4 h-4" />
-              </button>
+              {/* ADMIN luôn có thể chỉnh sửa, các role khác chỉ sửa được khi chưa duyệt */}
+              {(user?.role === "ADMIN" || row.status === "DRAFT" || row.status === "PENDING") && (
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleOpenModal(row);
+                  }}
+                  className="text-blue-600 hover:text-blue-800"
+                  title="Xem/Sửa"
+                >
+                  <Edit className="w-4 h-4" />
+                </button>
+              )}
+              {canApproveOrder(row) && (
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleApprove(row._id);
+                  }}
+                  className="text-green-600 hover:text-green-800"
+                  title="Duyệt đơn đặt hàng"
+                >
+                  <Check className="w-4 h-4" />
+                </button>
+              )}
+              {/* ADMIN luôn có thể xóa, các role khác chỉ xóa được khi chưa duyệt */}
+              {(user?.role === "ADMIN" || row.status === "DRAFT" || row.status === "PENDING") && (
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleDelete(row._id);
+                  }}
+                  className="text-red-600 hover:text-red-800"
+                  title="Xóa"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              )}
             </div>
           )}
         />
@@ -585,7 +641,22 @@ export default function PurchaseOrders() {
                   setFormData({ ...formData, status: e.target.value })
                 }
                 options={ORDER_STATUS}
+                disabled={
+                  !!editingOrder && 
+                  user?.role !== "ADMIN" && 
+                  (editingOrder.status === "APPROVED" || editingOrder.status === "ORDERED" || editingOrder.status === "RECEIVED")
+                }
               />
+              {!editingOrder && (
+                <p className="text-sm text-gray-500 mt-1">
+                  Đơn đặt hàng mới sẽ tự động chuyển sang trạng thái "Chờ xử lý" để chờ duyệt
+                </p>
+              )}
+              {editingOrder && user?.role === "ADMIN" && (
+                <p className="text-sm text-blue-600 mt-1">
+                  ⚠️ Bạn đang chỉnh sửa đơn đã duyệt. Có thể thay đổi trạng thái hoặc xóa đơn.
+                </p>
+              )}
             </div>
           </div>
 

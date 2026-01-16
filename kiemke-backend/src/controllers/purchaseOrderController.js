@@ -186,4 +186,37 @@ const deleteOrder = asyncHandler(async (req, res) => {
   return successResponse(res, null, "Xóa đơn đặt hàng thành công");
 });
 
-module.exports = { getAll, getById, create, update, delete: deleteOrder };
+const approve = asyncHandler(async (req, res) => {
+  const order = await PurchaseOrder.findById(req.params.id);
+  if (!order) {
+    return errorResponse(res, "Không tìm thấy đơn đặt hàng", HTTP_STATUS.NOT_FOUND);
+  }
+
+  // Chỉ duyệt được khi status là PENDING hoặc DRAFT
+  if (order.status !== "PENDING" && order.status !== "DRAFT") {
+    return errorResponse(
+      res,
+      "Chỉ có thể duyệt đơn đặt hàng ở trạng thái 'Chờ xử lý' hoặc 'Nháp'",
+      HTTP_STATUS.BAD_REQUEST
+    );
+  }
+
+  // Cập nhật status và approvedBy
+  order.status = "APPROVED";
+  order.approvedBy = req.user.id;
+  order.approvedAt = new Date();
+  await order.save();
+
+  const populated = await PurchaseOrder.findById(order._id)
+    .populate("supplier", "name code")
+    .populate("agent", "name code")
+    .populate("warehouse", "name code type")
+    .populate("sourceWarehouse", "name code type")
+    .populate("items.product", "name code unit")
+    .populate("createdBy", "fullName username")
+    .populate("approvedBy", "fullName username");
+
+  return successResponse(res, populated, "Duyệt đơn đặt hàng thành công");
+});
+
+module.exports = { getAll, getById, create, update, delete: deleteOrder, approve };

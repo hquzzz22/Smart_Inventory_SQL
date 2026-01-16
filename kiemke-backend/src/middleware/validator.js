@@ -395,11 +395,10 @@ purchaseOrderValidation.create = [
 const productionOrderValidation = createSimpleValidation();
 productionOrderValidation.create = [
   body("code").notEmpty().withMessage("Vui lòng nhập số lệnh sản xuất"),
-  body("warehouse").isMongoId().withMessage("ID kho không hợp lệ"),
+  body("warehouse").optional().isMongoId().withMessage("ID kho không hợp lệ"), // Không bắt buộc
   body("workshop")
-    .trim()
-    .notEmpty()
-    .withMessage("Vui lòng nhập tên phân xưởng"),
+    .isMongoId()
+    .withMessage("Vui lòng chọn phân xưởng/đơn vị sản xuất"), // Phải là ObjectId
   body("receiver")
     .trim()
     .notEmpty()

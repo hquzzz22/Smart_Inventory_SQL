@@ -219,12 +219,16 @@ const update = asyncHandler(async (req, res) => {
     );
   }
 
-  // Không cho phép chỉnh sửa khi đã hoàn thành
-  if (oldReceipt.status === GOODS_RECEIPT_STATUS.COMPLETED) {
+  // Chỉ Admin mới được chỉnh sửa khi đã hoàn thành
+  const { USER_ROLES } = require("../config/constant");
+  if (
+    oldReceipt.status === GOODS_RECEIPT_STATUS.COMPLETED &&
+    req.user.role !== USER_ROLES.ADMIN
+  ) {
     return errorResponse(
       res,
-      "Không thể chỉnh sửa phiếu nhập đã hoàn thành",
-      HTTP_STATUS.BAD_REQUEST
+      "Chỉ Admin mới có quyền chỉnh sửa phiếu nhập đã hoàn thành",
+      HTTP_STATUS.FORBIDDEN
     );
   }
 
@@ -244,7 +248,57 @@ const update = asyncHandler(async (req, res) => {
   const wasCompleted = oldReceipt.status === GOODS_RECEIPT_STATUS.COMPLETED;
   const isNowCompleted = receipt.status === GOODS_RECEIPT_STATUS.COMPLETED;
 
-  if (!wasCompleted && isNowCompleted) {
+  // Nếu Admin chỉnh sửa phiếu đã COMPLETED và có thay đổi items, cần điều chỉnh tồn kho
+  if (
+    wasCompleted &&
+    isNowCompleted &&
+    req.user.role === USER_ROLES.ADMIN &&
+    JSON.stringify(oldReceipt.items) !== JSON.stringify(receipt.items)
+  ) {
+    // Tìm và xóa các InventoryCard cũ liên quan đến phiếu này
+    await InventoryCard.deleteMany({
+      referenceType: "GoodsReceipt",
+      referenceId: receipt._id,
+    });
+
+    // Điều chỉnh tồn kho: trừ lại số lượng cũ
+    for (const oldItem of oldReceipt.items) {
+      await Product.findByIdAndUpdate(oldItem.product, {
+        $inc: { currentStock: -oldItem.quantity },
+      });
+    }
+
+    // Thêm lại số lượng mới
+    for (const item of receipt.items) {
+      const currentBalance = await InventoryCard.getCurrentBalance(
+        item.product,
+        receipt.warehouse
+      );
+      const newBalance = currentBalance + item.quantity;
+
+      await InventoryCard.create({
+        product: item.product,
+        warehouse: receipt.warehouse,
+        transactionDate: receipt.receiptDate,
+        transactionType: TRANSACTION_TYPES.RECEIPT,
+        referenceType: "GoodsReceipt",
+        referenceId: receipt._id,
+        referenceCode: receipt.code,
+        quantityIn: item.quantity,
+        quantityOut: 0,
+        balance: newBalance,
+        price: item.price,
+        note: `Nhập kho từ ${
+          receipt.sourceType === "SUPPLIER" ? "nhà cung cấp" : "phân xưởng"
+        } (Điều chỉnh bởi Admin)`,
+        createdBy: req.user.id,
+      });
+
+      await Product.findByIdAndUpdate(item.product, {
+        $inc: { currentStock: item.quantity },
+      });
+    }
+  } else if (!wasCompleted && isNowCompleted) {
     // Thủ kho thực hiện nhập - cập nhật tồn kho
     for (const item of receipt.items) {
       const currentBalance = await InventoryCard.getCurrentBalance(

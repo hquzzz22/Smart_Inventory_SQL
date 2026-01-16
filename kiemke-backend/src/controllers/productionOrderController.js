@@ -25,6 +25,7 @@ const getAll = asyncHandler(async (req, res) => {
     .populate("finishedProducts.product", "name code unit")
     .populate("createdBy", "fullName username")
     .populate("approvedBy", "fullName username")
+    .populate("confirmedBy", "fullName username")
     .limit(limit * 1)
     .skip((page - 1) * limit)
     .sort({ createdAt: -1 });
@@ -44,7 +45,8 @@ const getById = asyncHandler(async (req, res) => {
     .populate("workshop", "name code address phone")
     .populate("finishedProducts.product", "name code unit price")
     .populate("createdBy", "fullName username")
-    .populate("approvedBy", "fullName username");
+    .populate("approvedBy", "fullName username")
+    .populate("confirmedBy", "fullName username");
   if (!order) {
     return errorResponse(
       res,
@@ -58,39 +60,21 @@ const getById = asyncHandler(async (req, res) => {
 const create = asyncHandler(async (req, res) => {
   const Warehouse = require("../models/Warehouse");
 
-  // Kiểm tra quyền: Chỉ SUPPLY, MANAGER, ADMIN được tạo lệnh sản xuất
+  // Kiểm tra quyền: Chỉ ADMIN và DIRECTOR được tạo lệnh sản xuất
   if (
-    ![USER_ROLES.SUPPLY, USER_ROLES.MANAGER, USER_ROLES.ADMIN].includes(
+    ![USER_ROLES.ADMIN, USER_ROLES.DIRECTOR].includes(
       req.user.role
     )
   ) {
     return errorResponse(
       res,
-      "Chỉ Phòng cung ứng hoặc Người quản lý kho mới có quyền tạo lệnh sản xuất",
+      "Chỉ Admin hoặc Ban giám đốc mới có quyền tạo lệnh sản xuất",
       HTTP_STATUS.FORBIDDEN
     );
   }
 
-  // Kiểm tra kho phải là kho thành phẩm
-  if (req.body.warehouse) {
-    const warehouse = await Warehouse.findById(req.body.warehouse);
-    if (!warehouse) {
-      return errorResponse(res, "Không tìm thấy kho", HTTP_STATUS.NOT_FOUND);
-    }
-    if (
-      ![
-        WAREHOUSE_TYPES.NGUYEN_LIEU,
-        WAREHOUSE_TYPES.NHIEN_LIEU,
-        WAREHOUSE_TYPES.PHU_TUNG,
-      ].includes(warehouse.type)
-    ) {
-      return errorResponse(
-        res,
-        "Lệnh sản xuất chỉ áp dụng cho kho nguyên liệu, nhiên liệu hoặc phụ tùng",
-        HTTP_STATUS.BAD_REQUEST
-      );
-    }
-  }
+  // Không yêu cầu warehouse vì có thể xuất từ nhiều kho
+  // Bỏ phần kiểm tra warehouse
 
   // Validate finishedProducts
   if (
@@ -106,11 +90,19 @@ const create = asyncHandler(async (req, res) => {
   }
 
   // Chuẩn bị dữ liệu
+  // Không cần duyệt nữa, set trực tiếp là APPROVED
   const orderData = {
     ...req.body,
     createdBy: req.user.id,
-    status: req.body.status || PRODUCTION_ORDER_STATUS.DRAFT,
+    status: PRODUCTION_ORDER_STATUS.APPROVED, // Tự động approved vì do ADMIN/DIRECTOR tạo
+    approvedBy: req.user.id,
+    approvedDate: new Date(),
   };
+  
+  // Xóa warehouse nếu có (không cần thiết)
+  if (orderData.warehouse === "" || orderData.warehouse === null || orderData.warehouse === undefined) {
+    delete orderData.warehouse;
+  }
 
   // Convert date strings to Date objects
   if (orderData.orderDate && typeof orderData.orderDate === "string") {
@@ -159,40 +151,21 @@ const update = asyncHandler(async (req, res) => {
     );
   }
 
-  // Không cho phép chỉnh sửa khi đã được duyệt hoặc đang sản xuất
+  // Chỉ Admin mới được chỉnh sửa khi đã được duyệt hoặc đang sản xuất
   if (
-    oldOrder.status === PRODUCTION_ORDER_STATUS.APPROVED ||
-    oldOrder.status === PRODUCTION_ORDER_STATUS.IN_PROGRESS ||
-    oldOrder.status === PRODUCTION_ORDER_STATUS.COMPLETED
+    (oldOrder.status === PRODUCTION_ORDER_STATUS.APPROVED ||
+      oldOrder.status === PRODUCTION_ORDER_STATUS.IN_PROGRESS ||
+      oldOrder.status === PRODUCTION_ORDER_STATUS.COMPLETED) &&
+    req.user.role !== USER_ROLES.ADMIN
   ) {
     return errorResponse(
       res,
-      "Không thể chỉnh sửa lệnh sản xuất đã được duyệt hoặc đang thực hiện",
-      HTTP_STATUS.BAD_REQUEST
+      "Chỉ Admin mới có quyền chỉnh sửa lệnh sản xuất đã được duyệt hoặc đang thực hiện",
+      HTTP_STATUS.FORBIDDEN
     );
   }
 
-  // Kiểm tra kho phải là kho nguyên liệu, nhiên liệu hoặc phụ tùng nếu có thay đổi warehouse
-  if (req.body.warehouse) {
-    const Warehouse = require("../models/Warehouse");
-    const warehouse = await Warehouse.findById(req.body.warehouse);
-    if (!warehouse) {
-      return errorResponse(res, "Không tìm thấy kho", HTTP_STATUS.NOT_FOUND);
-    }
-    if (
-      ![
-        WAREHOUSE_TYPES.NGUYEN_LIEU,
-        WAREHOUSE_TYPES.NHIEN_LIEU,
-        WAREHOUSE_TYPES.PHU_TUNG,
-      ].includes(warehouse.type)
-    ) {
-      return errorResponse(
-        res,
-        "Lệnh sản xuất chỉ áp dụng cho kho nguyên liệu, nhiên liệu hoặc phụ tùng",
-        HTTP_STATUS.BAD_REQUEST
-      );
-    }
-  }
+  // Không yêu cầu warehouse nữa, bỏ phần kiểm tra
 
   // Chuẩn bị dữ liệu
   const orderData = { ...req.body };
@@ -307,6 +280,106 @@ const deleteOrder = asyncHandler(async (req, res) => {
   return successResponse(res, null, "Xóa lệnh sản xuất thành công");
 });
 
+// Xác nhận lệnh sản xuất cho nhập kho thành phẩm
+const confirmForFinishedProductInput = asyncHandler(async (req, res) => {
+  const order = await ProductionOrder.findById(req.params.id);
+  if (!order) {
+    return errorResponse(
+      res,
+      "Không tìm thấy lệnh sản xuất",
+      HTTP_STATUS.NOT_FOUND
+    );
+  }
+
+  // Chỉ có thể xác nhận khi lệnh đã được duyệt (APPROVED)
+  if (order.status !== PRODUCTION_ORDER_STATUS.APPROVED) {
+    return errorResponse(
+      res,
+      "Chỉ có thể xác nhận lệnh sản xuất đã được duyệt",
+      HTTP_STATUS.BAD_REQUEST
+    );
+  }
+
+  // Kiểm tra quyền: ADMIN, DIRECTOR, hoặc MANAGER của kho thành phẩm
+  const Warehouse = require("../models/Warehouse");
+  let canConfirm = [USER_ROLES.ADMIN, USER_ROLES.DIRECTOR].includes(req.user.role);
+  
+  if (!canConfirm && req.user.role === USER_ROLES.MANAGER && req.user.warehouse) {
+    const userWarehouse = await Warehouse.findById(req.user.warehouse);
+    if (userWarehouse && userWarehouse.type === WAREHOUSE_TYPES.THANH_PHAM) {
+      canConfirm = true;
+    }
+  }
+
+  if (!canConfirm) {
+    return errorResponse(
+      res,
+      "Bạn không có quyền xác nhận lệnh sản xuất cho nhập kho thành phẩm",
+      HTTP_STATUS.FORBIDDEN
+    );
+  }
+
+  // Nếu đã được xác nhận rồi thì không cần xác nhận lại
+  if (order.confirmedForFinishedProductInput) {
+    return errorResponse(
+      res,
+      "Lệnh sản xuất đã được xác nhận cho nhập kho thành phẩm",
+      HTTP_STATUS.BAD_REQUEST
+    );
+  }
+
+  order.confirmedForFinishedProductInput = true;
+  order.confirmedBy = req.user.id;
+  order.confirmedDate = new Date();
+  await order.save();
+
+  const populated = await ProductionOrder.findById(order._id)
+    .populate("warehouse", "name code type")
+    .populate("workshop", "name code address phone")
+    .populate("finishedProducts.product", "name code unit price")
+    .populate("createdBy", "fullName username")
+    .populate("approvedBy", "fullName username")
+    .populate("confirmedBy", "fullName username");
+
+  return successResponse(
+    res,
+    populated,
+    "Xác nhận lệnh sản xuất cho nhập kho thành phẩm thành công"
+  );
+});
+
+// Lấy danh sách phiếu xuất liên quan đến lệnh sản xuất
+const getRelatedGoodsIssues = asyncHandler(async (req, res) => {
+  const GoodsIssue = require("../models/GoodsIssue");
+  
+  const order = await ProductionOrder.findById(req.params.id);
+  if (!order) {
+    return errorResponse(
+      res,
+      "Không tìm thấy lệnh sản xuất",
+      HTTP_STATUS.NOT_FOUND
+    );
+  }
+
+  // Lấy tất cả phiếu xuất có productionOrder trùng với lệnh sản xuất này
+  const goodsIssues = await GoodsIssue.find({
+    productionOrder: order._id,
+    issueType: "PRODUCTION",
+  })
+    .populate("warehouse", "name code type")
+    .populate("items.product", "name code unit")
+    .populate("createdBy", "fullName username")
+    .sort({ issueDate: -1 });
+
+  return successResponse(res, {
+    order: {
+      _id: order._id,
+      code: order.code,
+    },
+    goodsIssues,
+  });
+});
+
 module.exports = {
   getAll,
   getById,
@@ -314,4 +387,6 @@ module.exports = {
   update,
   delete: deleteOrder,
   approve,
+  confirmForFinishedProductInput,
+  getRelatedGoodsIssues,
 };

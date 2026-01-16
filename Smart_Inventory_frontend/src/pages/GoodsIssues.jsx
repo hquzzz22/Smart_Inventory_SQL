@@ -1,5 +1,7 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import api from "../services/api";
+import { useAuth } from "../contexts/AuthContext";
+import { getFilteredWarehouses } from "../utils/warehouseFilter";
 import Table from "../components/Table";
 import Button from "../components/Button";
 import Modal from "../components/Modal";
@@ -8,8 +10,10 @@ import Select from "../components/Select";
 import { Plus, Edit, Trash2, Check, X, Eye } from "lucide-react";
 
 export default function GoodsIssues() {
+  const { user } = useAuth();
   const [issues, setIssues] = useState([]);
   const [warehouses, setWarehouses] = useState([]);
+  const [allWarehouses, setAllWarehouses] = useState([]);
   const [agents, setAgents] = useState([]);
   const [products, setProducts] = useState([]);
   const [productionOrders, setProductionOrders] = useState([]);
@@ -62,18 +66,44 @@ export default function GoodsIssues() {
       ]);
 
       const issuesData = issuesRes.data?.data;
-      setIssues(
-        Array.isArray(issuesData) ? issuesData : issuesData?.issues || []
-      );
+      let allIssues = Array.isArray(issuesData) ? issuesData : issuesData?.issues || [];
+      
+      // Filter issues theo quyền: chỉ hiển thị phiếu của kho mà user quản lý
+      if (user?.role === "MANAGER" || user?.role === "WAREHOUSE_KEEPER") {
+        if (user.warehouse) {
+          const userWarehouseId = 
+            typeof user.warehouse === "string" 
+              ? user.warehouse 
+              : user.warehouse._id || user.warehouse;
+          allIssues = allIssues.filter((issue) => {
+            const issueWarehouseId = 
+              typeof issue.warehouse === "string"
+                ? issue.warehouse
+                : issue.warehouse?._id || issue.warehouse;
+            return issueWarehouseId === userWarehouseId;
+          });
+        } else {
+          // Nếu user không có kho được gán, không hiển thị phiếu nào
+          allIssues = [];
+        }
+      }
+      // ADMIN và DIRECTOR thấy tất cả
+      
+      setIssues(allIssues);
 
       const warehousesData = warehousesRes.data?.data;
-      setWarehouses(warehousesData?.warehouses || warehousesData || []);
+      const allWarehousesList = warehousesData?.warehouses || warehousesData || [];
+      setAllWarehouses(allWarehousesList);
+      // Filter warehouses theo quyền người dùng
+      const filtered = getFilteredWarehouses(allWarehousesList, user);
+      setWarehouses(filtered);
 
       const agentsData = agentsRes.data?.data;
       setAgents(agentsData?.agents || agentsData || []);
 
       const productsData = productsRes.data?.data;
-      setProducts(productsData?.products || productsData || []);
+      const allProducts = productsData?.products || productsData || [];
+      setProducts(allProducts);
 
       const productionOrdersData = productionOrdersRes.data?.data;
       setProductionOrders(
@@ -115,11 +145,17 @@ export default function GoodsIssues() {
       });
     } else {
       setEditingIssue(null);
+      // SALES chỉ có thể chọn kho thành phẩm khi tạo phiếu bán hàng
+      // Các role khác chọn được tất cả kho (nhưng chỉ tạo phiếu sản xuất)
+      const availableWarehouses = user?.role === "SALES" 
+        ? warehouses.filter(w => w.type === "THANH_PHAM")
+        : warehouses;
+      const autoWarehouse = availableWarehouses.length === 1 ? availableWarehouses[0]._id : "";
       setFormData({
         code: "",
-        warehouse: "",
+        warehouse: autoWarehouse,
         issueDate: new Date().toISOString().split("T")[0],
-        issueType: "SALE",
+        issueType: user?.role === "SALES" ? "SALE" : "PRODUCTION", // SALES mặc định SALE, role khác mặc định PRODUCTION
         agent: "",
         productionOrder: "",
         salesOrder: "",
@@ -163,7 +199,7 @@ export default function GoodsIssues() {
     setSelectedProduct({ product: "", quantity: "", price: "" });
   };
 
-  const handleAddItem = () => {
+  const handleAddItem = async () => {
     if (
       !selectedProduct.product ||
       !selectedProduct.quantity ||
@@ -173,12 +209,66 @@ export default function GoodsIssues() {
       return;
     }
 
-    const product = products.find((p) => p._id === selectedProduct.product);
+    if (!formData.warehouse) {
+      alert("Vui lòng chọn kho xuất trước khi thêm sản phẩm");
+      return;
+    }
+
+    const product = filteredProducts.find((p) => p._id === selectedProduct.product);
     if (!product) return;
 
     const quantity = Number(selectedProduct.quantity);
     const price = Number(selectedProduct.price);
     const amount = quantity * price;
+
+    // Kiểm tra tồn kho
+    try {
+      // Lấy lịch sử giao dịch để tính tồn kho hiện tại
+      const historyRes = await api.get(
+        `/inventory/cards/product/${selectedProduct.product}/warehouse/${formData.warehouse}/history`
+      );
+      
+      const history = historyRes.data?.data?.history || historyRes.data?.data || [];
+      // Lấy tồn kho hiện tại (balance của transaction mới nhất)
+      let currentStock = 0;
+      if (history.length > 0) {
+        // Sắp xếp theo transactionDate giảm dần và lấy balance của transaction mới nhất
+        const sortedHistory = [...history].sort(
+          (a, b) =>
+            new Date(b.transactionDate) - new Date(a.transactionDate)
+        );
+        currentStock = sortedHistory[0]?.balance || 0;
+      }
+
+      // Tính tổng số lượng đã thêm trong items hiện tại
+      const totalQuantityInItems = formData.items.reduce((sum, item) => {
+        if (item.product === selectedProduct.product) {
+          return sum + (item.quantity || 0);
+        }
+        return sum;
+      }, 0);
+
+      // Kiểm tra tồn kho có đủ không
+      if (currentStock < quantity + totalQuantityInItems) {
+        alert(
+          `Sản phẩm "${product.code} - ${product.name}" không đủ tồn kho!\n` +
+            `Tồn kho hiện tại: ${currentStock.toLocaleString()}\n` +
+            `Số lượng yêu cầu: ${(quantity + totalQuantityInItems).toLocaleString()}\n` +
+            `Vui lòng kiểm tra lại số lượng.`
+        );
+        return;
+      }
+    } catch (error) {
+      console.error("Error checking stock:", error);
+      // Nếu không lấy được tồn kho, vẫn cho phép thêm nhưng cảnh báo
+      if (
+        !confirm(
+          "Không thể kiểm tra tồn kho. Bạn có chắc chắn muốn thêm sản phẩm này?"
+        )
+      ) {
+        return;
+      }
+    }
 
     setFormData({
       ...formData,
@@ -195,6 +285,32 @@ export default function GoodsIssues() {
 
     setSelectedProduct({ product: "", quantity: "", price: "" });
   };
+
+  // Lọc sản phẩm: nếu là phiếu xuất bán hàng, chỉ hiển thị sản phẩm thành phẩm
+  const filteredProducts = useMemo(() => {
+    if (formData.issueType === "SALE") {
+      return products.filter((p) => {
+        // Kiểm tra xem sản phẩm có thuộc kho thành phẩm không
+        const productWarehouse = p.warehouse;
+        if (typeof productWarehouse === "object") {
+          return productWarehouse?.type === "THANH_PHAM";
+        }
+        // Nếu warehouse là string (ID), cần kiểm tra từ allWarehouses
+        if (formData.warehouse) {
+          const selectedWarehouse = allWarehouses.find(
+            (w) => w._id === formData.warehouse
+          );
+          return selectedWarehouse?.type === "THANH_PHAM";
+        }
+        // Nếu chưa chọn kho, kiểm tra tất cả kho thành phẩm
+        return allWarehouses.some(
+          (w) => w.type === "THANH_PHAM" && w._id === productWarehouse
+        );
+      });
+    }
+    // Phiếu xuất sản xuất: hiển thị tất cả sản phẩm
+    return products;
+  }, [products, formData.issueType, formData.warehouse, allWarehouses]);
 
   const handleRemoveItem = (index) => {
     const newItems = formData.items.filter((_, i) => i !== index);
@@ -272,10 +388,16 @@ export default function GoodsIssues() {
       // Xóa các trường không cần thiết
       if (formData.issueType === "SALE") {
         delete payload.productionOrder;
+        // SALES tạo phiếu bán hàng tự động set status PENDING để chờ duyệt
+        // Các role khác tạo SALE vẫn giữ nguyên (có thể là DRAFT hoặc tự set)
+        if (!editingIssue && user?.role === "SALES") {
+          payload.status = "PENDING";
+        }
       } else {
         delete payload.agent;
         delete payload.salesOrder;
         delete payload.salesOrderDate;
+        // PRODUCTION vẫn giữ nguyên logic cũ, không cần duyệt
       }
 
       if (editingIssue) {
@@ -325,6 +447,69 @@ export default function GoodsIssues() {
       alert(error.response?.data?.message || "Có lỗi xảy ra");
     }
   };
+
+  // Kiểm tra xem user có quyền tạo phiếu xuất không
+  // SALES chỉ được tạo phiếu bán hàng (SALE)
+  // Các role khác tạo được cả SALE và PRODUCTION
+  const canCreateIssue = () => {
+    return true; // Tất cả đều có thể tạo, nhưng SALES chỉ tạo được SALE
+  };
+
+  // Kiểm tra xem user có quyền duyệt phiếu xuất không
+  const canApproveIssue = (issue) => {
+    // Chỉ MANAGER của kho thành phẩm mới được duyệt phiếu xuất loại SALE
+    if (user?.role === "MANAGER") {
+      const userWarehouseId = 
+        typeof user.warehouse === "string" 
+          ? user.warehouse 
+          : user.warehouse?._id || user.warehouse;
+      const issueWarehouseId = 
+        typeof issue.warehouse === "string"
+          ? issue.warehouse
+          : issue.warehouse?._id || issue.warehouse;
+      
+      // Đảm bảo chỉ duyệt phiếu của kho mình quản lý
+      if (issueWarehouseId !== userWarehouseId) {
+        return false;
+      }
+      
+      // Kiểm tra xem kho của user có phải kho thành phẩm không
+      const userWarehouse = warehouses.find(w => w._id === userWarehouseId);
+      if (userWarehouse?.type === "THANH_PHAM" && 
+          issue.issueType === "SALE" && 
+          issue.status === "PENDING") {
+        return true;
+      }
+    }
+    // ADMIN và DIRECTOR có quyền duyệt tất cả phiếu (cả SALE và PRODUCTION)
+    if (user?.role === "ADMIN" || user?.role === "DIRECTOR") {
+      return issue.status === "PENDING" || issue.status === "DRAFT";
+    }
+    
+    return false;
+  };
+
+  // Filter phiếu xuất theo quyền
+  const filteredIssues = issues.filter((issue) => {
+    // SALES chỉ thấy phiếu loại SALE (bán hàng)
+    if (user?.role === "SALES") {
+      return issue.issueType === "SALE";
+    }
+    // MANAGER và WAREHOUSE_KEEPER chỉ thấy phiếu của kho mình quản lý
+    if (user?.role === "MANAGER" || user?.role === "WAREHOUSE_KEEPER") {
+      const userWarehouseId = 
+        typeof user.warehouse === "string" 
+          ? user.warehouse 
+          : user.warehouse?._id || user.warehouse;
+      const issueWarehouseId = 
+        typeof issue.warehouse === "string"
+          ? issue.warehouse
+          : issue.warehouse?._id || issue.warehouse;
+      return issueWarehouseId === userWarehouseId;
+    }
+    // ADMIN và DIRECTOR thấy tất cả
+    return true;
+  });
 
   const getStatusBadge = (status) => {
     const statusMap = {
@@ -403,14 +588,14 @@ export default function GoodsIssues() {
           className="flex items-center gap-2"
         >
           <Plus className="w-4 h-4" />
-          Tạo phiếu xuất
+          {user?.role === "SALES" ? "Tạo phiếu bán hàng" : "Tạo phiếu xuất sản xuất"}
         </Button>
       </div>
 
       <div className="bg-white rounded-lg shadow">
         <Table
           columns={columns}
-          data={issues}
+          data={filteredIssues}
           actions={(row) => (
             <div className="flex gap-2">
               <button
@@ -423,14 +608,14 @@ export default function GoodsIssues() {
               >
                 <Eye className="w-4 h-4" />
               </button>
-              {(row.status === "DRAFT" || row.status === "PENDING") && (
+              {canApproveIssue(row) && (
                 <button
                   onClick={(e) => {
                     e.stopPropagation();
                     handleApprove(row._id);
                   }}
                   className="text-green-600 hover:text-green-800"
-                  title="Duyệt"
+                  title="Duyệt phiếu xuất"
                 >
                   <Check className="w-4 h-4" />
                 </button>
@@ -490,12 +675,27 @@ export default function GoodsIssues() {
               onChange={(e) =>
                 setFormData({ ...formData, warehouse: e.target.value })
               }
-              options={warehouses.map((w) => ({
-                value: w._id,
-                label: w.name,
-              }))}
+              options={
+                // SALES chỉ chọn được kho thành phẩm (vì chỉ tạo phiếu bán hàng)
+                // Các role khác chọn được tất cả kho (để xuất sản xuất)
+                user?.role === "SALES"
+                  ? warehouses.filter(w => w.type === "THANH_PHAM").map((w) => ({
+                      value: w._id,
+                      label: w.name,
+                    }))
+                  : warehouses.map((w) => ({
+                      value: w._id,
+                      label: w.name,
+                    }))
+              }
               error={errors.warehouse}
               required
+              disabled={
+                (user?.role === "SALES" && 
+                 warehouses.filter(w => w.type === "THANH_PHAM").length === 1 && 
+                 !editingIssue) ||
+                (user?.role !== "SALES" && warehouses.length === 1 && !editingIssue)
+              }
             />
           </div>
 
@@ -527,12 +727,14 @@ export default function GoodsIssues() {
                       : "",
                 })
               }
-              options={[
-                { value: "SALE", label: "Bán hàng" },
-                { value: "PRODUCTION", label: "Sản xuất" },
-              ]}
+              options={
+                user?.role === "SALES"
+                  ? [{ value: "SALE", label: "Bán hàng" }] // SALES chỉ thấy Bán hàng
+                  : [{ value: "PRODUCTION", label: "Sản xuất" }] // Các role khác chỉ thấy Sản xuất
+              }
               error={errors.issueType}
               required
+              disabled={!!editingIssue} // Disable khi đang edit
             />
           </div>
 
@@ -595,17 +797,13 @@ export default function GoodsIssues() {
                         (po) => po._id === e.target.value
                       );
                       if (selectedOrder) {
-                        // Lấy kho nguyên liệu từ lệnh sản xuất
-                        const productionWarehouse =
-                          selectedOrder.warehouse?._id ||
-                          selectedOrder.warehouse;
-
+                        // Lệnh sản xuất không còn warehouse nữa, không tự động set warehouse
                         setFormData({
                           ...formData,
                           productionOrder: e.target.value,
-                          warehouse: productionWarehouse || formData.warehouse,
                           receiver: selectedOrder.receiver || formData.receiver,
                           receiverAddress:
+                            selectedOrder.workshop?.address ||
                             selectedOrder.workshopAddress ||
                             formData.receiverAddress,
                           receiverPhone:
@@ -624,20 +822,9 @@ export default function GoodsIssues() {
                     options={[
                       { value: "", label: "Chọn lệnh sản xuất" },
                       ...productionOrders
-                        .filter((po) => {
-                          // Nếu đã chọn kho, chỉ hiển thị lệnh sản xuất của kho đó
-                          // Nếu chưa chọn kho, hiển thị tất cả lệnh sản xuất đã duyệt
-                          if (formData.warehouse) {
-                            return (
-                              po.warehouse?._id === formData.warehouse ||
-                              po.warehouse === formData.warehouse
-                            );
-                          }
-                          return true;
-                        })
                         .map((po) => ({
                           value: po._id,
-                          label: `${po.code} - ${po.workshop} (${
+                          label: `${po.code} - ${po.workshop?.name || po.workshop || "N/A"} (${
                             po.orderDate
                               ? new Date(po.orderDate).toLocaleDateString(
                                   "vi-VN"
@@ -656,7 +843,11 @@ export default function GoodsIssues() {
                         {
                           productionOrders.find(
                             (po) => po._id === formData.productionOrder
-                          )?.workshop
+                          )?.workshop?.name ||
+                          productionOrders.find(
+                            (po) => po._id === formData.productionOrder
+                          )?.workshop ||
+                          "N/A"
                         }
                       </p>
                       <p className="text-gray-600">
@@ -728,14 +919,14 @@ export default function GoodsIssues() {
                 value={selectedProduct.product}
                 onChange={(e) => {
                   const productId = e.target.value;
-                  const selectedProd = products.find((p) => p._id === productId);
+                  const selectedProd = filteredProducts.find((p) => p._id === productId);
                   setSelectedProduct({
                     ...selectedProduct,
                     product: productId,
                     price: selectedProd?.price || "",
                   });
                 }}
-                options={products.map((p) => ({
+                options={filteredProducts.map((p) => ({
                   value: p._id,
                   label: `${p.code} - ${p.name}`,
                 }))}

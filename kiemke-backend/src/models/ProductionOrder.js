@@ -11,10 +11,11 @@ const productionOrderSchema = new mongoose.Schema(
       uppercase: true,
     },
     // Kho nguyên liệu/nhiên liệu/phụ tùng (kho sẽ xuất nguyên liệu để phục vụ sản xuất các thành phẩm)
+    // Không bắt buộc vì có thể xuất từ nhiều kho khác nhau
     warehouse: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Warehouse",
-      required: [true, "Vui lòng chọn kho xuất nguyên liệu"],
+      required: false, // Không bắt buộc vì có thể xuất từ nhiều kho
     },
     // Phân xưởng/đơn vị sản xuất nhận hàng
     workshop: {
@@ -88,6 +89,20 @@ const productionOrderSchema = new mongoose.Schema(
       ref: "User",
     },
     approvedDate: {
+      type: Date,
+    },
+    // Xác nhận cho nhập kho thành phẩm
+    confirmedForFinishedProductInput: {
+      type: Boolean,
+      default: false,
+    },
+    // Người xác nhận cho nhập kho thành phẩm
+    confirmedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+    },
+    // Ngày xác nhận cho nhập kho thành phẩm
+    confirmedDate: {
       type: Date,
     },
     note: {

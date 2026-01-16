@@ -1,12 +1,13 @@
 import { useState, useEffect } from "react";
 import api from "../services/api";
+import { useAuth } from "../contexts/AuthContext";
+import { getFilteredWarehouses } from "../utils/warehouseFilter";
 import Table from "../components/Table";
 import Button from "../components/Button";
 import Modal from "../components/Modal";
 import Input from "../components/Input";
 import Select from "../components/Select";
-import { Plus, Edit, Trash2, X, CheckCircle } from "lucide-react";
-import { useAuth } from "../contexts/AuthContext";
+import { Plus, Edit, Trash2, X, CheckCircle, Eye, ChevronDown, ChevronUp } from "lucide-react";
 
 const ORDER_STATUS = [
   { value: "DRAFT", label: "Nháp" },
@@ -22,10 +23,14 @@ export default function ProductionOrders() {
   const [orders, setOrders] = useState([]);
   const [products, setProducts] = useState([]);
   const [warehouses, setWarehouses] = useState([]);
+  const [allWarehouses, setAllWarehouses] = useState([]);
   const [workshops, setWorkshops] = useState([]);
   const [loading, setLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingOrder, setEditingOrder] = useState(null);
+  const [expandedOrderId, setExpandedOrderId] = useState(null);
+  const [orderMaterials, setOrderMaterials] = useState({});
+  const [loadingMaterials, setLoadingMaterials] = useState(false);
   const [formData, setFormData] = useState({
     code: "",
     warehouse: "",
@@ -36,7 +41,8 @@ export default function ProductionOrders() {
     orderDate: new Date().toISOString().split("T")[0],
     expectedDate: "",
     finishedProducts: [],
-    status: "DRAFT",
+    status: "APPROVED", // Mặc định APPROVED vì do ADMIN/DIRECTOR tạo
+    confirmedForFinishedProductInput: false,
     note: "",
   });
   const [errors, setErrors] = useState({});
@@ -64,7 +70,10 @@ export default function ProductionOrders() {
       const allWarehouses = Array.isArray(warehousesData)
         ? warehousesData
         : warehousesData?.warehouses || [];
-      setWarehouses(allWarehouses);
+      setAllWarehouses(allWarehouses);
+      // Filter warehouses theo quyền người dùng
+      const filtered = getFilteredWarehouses(allWarehouses, user);
+      setWarehouses(filtered);
 
       const workshopsData = workshopsRes.data?.data;
       const allWorkshops = Array.isArray(workshopsData)
@@ -116,7 +125,8 @@ export default function ProductionOrders() {
               note: item.note || "",
             }))
           : [],
-        status: order.status || "DRAFT",
+        status: order.status || "APPROVED", // Mặc định APPROVED
+        confirmedForFinishedProductInput: order.confirmedForFinishedProductInput || false,
         note: order.note || "",
       });
     } else {
@@ -130,7 +140,8 @@ export default function ProductionOrders() {
         orderDate: new Date().toISOString().split("T")[0],
         expectedDate: "",
         finishedProducts: [],
-        status: "DRAFT",
+        status: "APPROVED", // Mặc định APPROVED vì do ADMIN/DIRECTOR tạo
+        confirmedForFinishedProductInput: false,
         note: "",
       });
     }
@@ -210,12 +221,13 @@ export default function ProductionOrders() {
       newErrors.code = "Số lệnh sản xuất là bắt buộc";
     }
 
-    if (!formData.warehouse) {
-      newErrors.warehouse = "Kho xuất nguyên liệu là bắt buộc";
-    }
+    // Không yêu cầu kho xuất nguyên liệu vì có thể xuất từ nhiều kho
+    // if (!formData.warehouse) {
+    //   newErrors.warehouse = "Kho xuất nguyên liệu là bắt buộc";
+    // }
 
-    if (!formData.workshop.trim()) {
-      newErrors.workshop = "Tên phân xưởng là bắt buộc";
+    if (!formData.workshop || formData.workshop === "") {
+      newErrors.workshop = "Vui lòng chọn phân xưởng/đơn vị sản xuất";
     }
 
     if (!formData.receiver.trim()) {
@@ -254,10 +266,11 @@ export default function ProductionOrders() {
     try {
       const payload = {
         code: formData.code.trim().toUpperCase(),
-        warehouse: formData.warehouse,
+        // Không gửi warehouse vì có thể xuất từ nhiều kho
+        // warehouse: formData.warehouse,
         workshop: formData.workshop,
         receiver: formData.receiver.trim(),
-        receiverPhone: formData.receiverPhone.trim() || undefined,
+        receiverPhone: formData.receiverPhone?.trim() || undefined,
         orderDate: formData.orderDate,
         expectedDate: formData.expectedDate,
         finishedProducts: formData.finishedProducts.map((item) => ({
@@ -265,13 +278,36 @@ export default function ProductionOrders() {
           quantity: Number(item.quantity),
           price: Number(item.price),
           amount: Number(item.amount),
-          note: item.note.trim() || undefined,
+          note: item.note?.trim() || undefined,
         })),
-        status: formData.status,
-        note: formData.note.trim() || undefined,
+        note: formData.note?.trim() || undefined,
       };
 
+      // Chỉ Admin mới được gửi status và confirmedForFinishedProductInput
+      if (user?.role === "ADMIN") {
+        payload.status = formData.status;
+        payload.confirmedForFinishedProductInput = formData.confirmedForFinishedProductInput;
+      } else {
+        // Không gửi status vì backend sẽ tự động set là APPROVED
+        // status: formData.status,
+      }
+
       if (editingOrder) {
+        // Cảnh báo Admin nếu chỉnh sửa lệnh đã được duyệt/hoàn thành
+        if (
+          (editingOrder.status === "APPROVED" ||
+            editingOrder.status === "IN_PROGRESS" ||
+            editingOrder.status === "COMPLETED") &&
+          user?.role === "ADMIN"
+        ) {
+          if (
+            !confirm(
+              "Bạn đang chỉnh sửa lệnh sản xuất đã được duyệt/hoàn thành. Bạn có muốn tiếp tục?"
+            )
+          ) {
+            return;
+          }
+        }
         await api.put(`/production-orders/${editingOrder._id}`, payload);
       } else {
         await api.post("/production-orders", payload);
@@ -307,8 +343,61 @@ export default function ProductionOrders() {
     }
   };
 
+  const handleConfirmForFinishedProductInput = async (id) => {
+    if (
+      !confirm(
+        "Bạn có chắc chắn muốn xác nhận lệnh sản xuất này cho nhập kho thành phẩm?"
+      )
+    )
+      return;
+
+    try {
+      await api.post(`/production-orders/${id}/confirm-finished-product-input`);
+      alert("Xác nhận lệnh sản xuất cho nhập kho thành phẩm thành công");
+      fetchData();
+    } catch (error) {
+      alert(error.response?.data?.message || "Có lỗi xảy ra");
+    }
+  };
+
   const getTotalAmount = () => {
     return formData.finishedProducts.reduce((sum, item) => sum + (item.amount || 0), 0);
+  };
+
+  const handleToggleMaterials = async (orderId) => {
+    // Nếu đang mở, đóng lại
+    if (expandedOrderId === orderId) {
+      setExpandedOrderId(null);
+      return;
+    }
+
+    // Nếu đã có dữ liệu trong cache, chỉ cần mở
+    if (orderMaterials[orderId]) {
+      setExpandedOrderId(orderId);
+      return;
+    }
+
+    // Fetch dữ liệu từ API
+    try {
+      setLoadingMaterials(true);
+      setExpandedOrderId(orderId);
+      
+      const response = await api.get(`/production-orders/${orderId}/goods-issues`);
+      // Backend trả về { order: {...}, goodsIssues: [...] }
+      const issues = response.data?.data?.goodsIssues || response.data?.goodsIssues || [];
+      
+      // Lưu vào cache
+      setOrderMaterials((prev) => ({
+        ...prev,
+        [orderId]: issues,
+      }));
+    } catch (error) {
+      console.error("Error fetching materials:", error);
+      alert(error.response?.data?.message || "Không thể tải chi tiết nguyên vật liệu");
+      setExpandedOrderId(null);
+    } finally {
+      setLoadingMaterials(false);
+    }
   };
 
   // Lọc kho chỉ hiển thị kho nguyên liệu, nhiên liệu, phụ tùng
@@ -327,14 +416,23 @@ export default function ProductionOrders() {
       render: (value) =>
         value ? new Date(value).toLocaleDateString("vi-VN") : "-",
     },
-    {
-      header: "Kho xuất",
-      accessor: "warehouse",
-      render: (value) => value?.name || "-",
-    },
+    // Không hiển thị kho xuất vì có thể xuất từ nhiều kho
+    // {
+    //   header: "Kho xuất",
+    //   accessor: "warehouse",
+    //   render: (value) => value?.name || "-",
+    // },
     {
       header: "Phân xưởng",
       accessor: "workshop",
+      render: (value) => {
+        if (!value) return "-";
+        // value có thể là object (khi populate) hoặc string (ID)
+        if (typeof value === "object") {
+          return value.name || value.code || "-";
+        }
+        return "-";
+      },
     },
     {
       header: "Người nhận",
@@ -367,6 +465,30 @@ export default function ProductionOrders() {
       accessor: "totalAmount",
       render: (value) => `${(value || 0).toLocaleString()} đ`,
     },
+    {
+      header: "Xác nhận nhập kho",
+      accessor: "confirmedForFinishedProductInput",
+      render: (value, row) => {
+        if (value) {
+          return (
+            <span className="px-2 py-1 rounded text-xs bg-green-100 text-green-800">
+              Đã xác nhận
+            </span>
+          );
+        } else if (row.status === "APPROVED") {
+          return (
+            <span className="px-2 py-1 rounded text-xs bg-yellow-100 text-yellow-800">
+              Chờ xác nhận
+            </span>
+          );
+        }
+        return (
+          <span className="px-2 py-1 rounded text-xs bg-gray-100 text-gray-800">
+            Chưa xác nhận
+          </span>
+        );
+      },
+    },
   ];
 
   if (loading) {
@@ -378,10 +500,19 @@ export default function ProductionOrders() {
   }
 
   const canApprove = user?.role === "DIRECTOR" || user?.role === "ADMIN";
-  const canEdit =
-    user?.role === "SUPPLY" ||
-    user?.role === "MANAGER" ||
-    user?.role === "ADMIN";
+  // Chỉ ADMIN và DIRECTOR mới được tạo lệnh sản xuất
+  const canEdit = user?.role === "ADMIN" || user?.role === "DIRECTOR";
+  
+  // Kiểm tra quyền xác nhận cho nhập kho thành phẩm
+  // ADMIN, DIRECTOR, hoặc MANAGER của kho thành phẩm
+  const canConfirmForFinishedProduct =
+    user?.role === "ADMIN" ||
+    user?.role === "DIRECTOR" ||
+    (user?.role === "MANAGER" &&
+      user?.warehouse &&
+      (typeof user.warehouse === "object"
+        ? user.warehouse.type === "THANH_PHAM"
+        : false)); // Nếu warehouse là object thì check type, nếu không thì cần fetch thêm
 
   return (
     <div>
@@ -429,10 +560,25 @@ export default function ProductionOrders() {
                     <CheckCircle className="w-4 h-4" />
                   </button>
                 )}
+              {canConfirmForFinishedProduct &&
+                row.status === "APPROVED" &&
+                !row.confirmedForFinishedProductInput && (
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleConfirmForFinishedProductInput(row._id);
+                    }}
+                    className="text-blue-600 hover:text-blue-800"
+                    title="Xác nhận cho nhập kho thành phẩm"
+                  >
+                    <CheckCircle className="w-4 h-4" />
+                  </button>
+                )}
               {canEdit &&
-                row.status !== "APPROVED" &&
-                row.status !== "IN_PROGRESS" &&
-                row.status !== "COMPLETED" && (
+                (user?.role === "ADMIN" ||
+                  (row.status !== "APPROVED" &&
+                    row.status !== "IN_PROGRESS" &&
+                    row.status !== "COMPLETED")) && (
                   <button
                     onClick={(e) => {
                       e.stopPropagation();
@@ -444,10 +590,130 @@ export default function ProductionOrders() {
                     <Trash2 className="w-4 h-4" />
                   </button>
                 )}
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleToggleMaterials(row._id);
+                }}
+                className="text-purple-600 hover:text-purple-800"
+                title="Xem chi tiết nguyên vật liệu"
+              >
+                {expandedOrderId === row._id ? (
+                  <ChevronUp className="w-4 h-4" />
+                ) : (
+                  <ChevronDown className="w-4 h-4" />
+                )}
+              </button>
             </div>
           )}
         />
       </div>
+
+      {/* Chi tiết nguyên vật liệu đã xuất */}
+      {expandedOrderId && (
+        <div className="mt-4 bg-white rounded-lg shadow p-6">
+          <div className="flex justify-between items-center mb-4">
+            <h3 className="text-lg font-semibold text-gray-900">
+              Chi tiết nguyên vật liệu đã xuất
+            </h3>
+            <button
+              onClick={() => setExpandedOrderId(null)}
+              className="text-gray-500 hover:text-gray-700"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+          
+          {loadingMaterials ? (
+            <div className="flex items-center justify-center py-8">
+              <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
+            </div>
+          ) : (
+            <>
+              {!orderMaterials[expandedOrderId] || orderMaterials[expandedOrderId]?.length === 0 ? (
+                <p className="text-center text-gray-500 py-8">
+                  Chưa có phiếu xuất nguyên vật liệu nào cho lệnh sản xuất này
+                </p>
+              ) : (
+                <div className="space-y-4">
+                  {orderMaterials[expandedOrderId]?.map((issue, idx) => (
+                    <div key={idx} className="border border-gray-200 rounded-lg p-4">
+                      <div className="flex justify-between items-start mb-3">
+                        <div>
+                          <p className="font-medium text-gray-900">
+                            Phiếu xuất: {issue.code}
+                          </p>
+                          <p className="text-sm text-gray-600 mt-1">
+                            Kho xuất: {issue.warehouse?.name || issue.warehouse?.code || "-"}
+                          </p>
+                          <p className="text-sm text-gray-600">
+                            Ngày xuất: {issue.issueDate ? new Date(issue.issueDate).toLocaleDateString("vi-VN") : "-"}
+                          </p>
+                        </div>
+                        <span
+                          className={`px-2 py-1 rounded text-xs ${
+                            issue.status === "COMPLETED"
+                              ? "bg-green-100 text-green-800"
+                              : issue.status === "APPROVED"
+                              ? "bg-blue-100 text-blue-800"
+                              : "bg-yellow-100 text-yellow-800"
+                          }`}
+                        >
+                          {issue.status === "COMPLETED"
+                            ? "Hoàn thành"
+                            : issue.status === "APPROVED"
+                            ? "Đã duyệt"
+                            : issue.status}
+                        </span>
+                      </div>
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-sm">
+                          <thead className="bg-gray-100">
+                            <tr>
+                              <th className="px-3 py-2 text-left">Sản phẩm</th>
+                              <th className="px-3 py-2 text-right">Số lượng</th>
+                              <th className="px-3 py-2 text-right">Đơn giá</th>
+                              <th className="px-3 py-2 text-right">Thành tiền</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {issue.items?.map((item, itemIdx) => (
+                              <tr key={itemIdx} className="border-b">
+                                <td className="px-3 py-2">
+                                  {item.product?.code || "-"} - {item.product?.name || "-"}
+                                </td>
+                                <td className="px-3 py-2 text-right">
+                                  {item.quantity?.toLocaleString() || 0}
+                                </td>
+                                <td className="px-3 py-2 text-right">
+                                  {item.price?.toLocaleString() || 0} đ
+                                </td>
+                                <td className="px-3 py-2 text-right font-medium">
+                                  {item.amount?.toLocaleString() || 0} đ
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                          <tfoot className="bg-gray-50">
+                            <tr>
+                              <td colSpan={3} className="px-3 py-2 text-right font-semibold">
+                                Tổng tiền:
+                              </td>
+                              <td className="px-3 py-2 text-right font-semibold">
+                                {issue.totalAmount?.toLocaleString() || 0} đ
+                              </td>
+                            </tr>
+                          </tfoot>
+                        </table>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
 
       <Modal
         isOpen={isModalOpen}
@@ -480,7 +746,8 @@ export default function ProductionOrders() {
                 placeholder="VD: LSX001"
               />
 
-              <Select
+              {/* Không chọn kho xuất nguyên liệu vì có thể xuất từ nhiều kho */}
+              {/* <Select
                 label="Kho xuất nguyên liệu"
                 name="warehouse"
                 value={formData.warehouse}
@@ -496,7 +763,7 @@ export default function ProductionOrders() {
                 ]}
                 error={errors.warehouse}
                 required
-              />
+              /> */}
             </div>
 
             <Select
@@ -567,7 +834,8 @@ export default function ProductionOrders() {
             </div>
 
             <div className="mt-4">
-              <Select
+              {/* Không cần chọn trạng thái vì do ADMIN/DIRECTOR tạo nên tự động approved */}
+              {/* <Select
                 label="Trạng thái"
                 name="status"
                 value={formData.status}
@@ -575,7 +843,7 @@ export default function ProductionOrders() {
                   setFormData({ ...formData, status: e.target.value })
                 }
                 options={ORDER_STATUS}
-              />
+              /> */}
             </div>
           </div>
 
@@ -705,6 +973,44 @@ export default function ProductionOrders() {
               </div>
             </div>
           </div>
+
+          {/* Trạng thái và xác nhận nhập kho - chỉ Admin mới thấy khi chỉnh sửa */}
+          {user?.role === "ADMIN" && editingOrder && (
+            <div className="grid grid-cols-2 gap-4 mt-4">
+              <Select
+                label="Trạng thái"
+                name="status"
+                value={formData.status}
+                onChange={(e) =>
+                  setFormData({ ...formData, status: e.target.value })
+                }
+                options={ORDER_STATUS.map((s) => ({
+                  value: s.value,
+                  label: s.label,
+                }))}
+              />
+              <div className="flex items-center mt-6">
+                <input
+                  type="checkbox"
+                  id="confirmedForFinishedProductInput"
+                  checked={formData.confirmedForFinishedProductInput}
+                  onChange={(e) =>
+                    setFormData({
+                      ...formData,
+                      confirmedForFinishedProductInput: e.target.checked,
+                    })
+                  }
+                  className="w-4 h-4 text-blue-600 border-gray-300 rounded focus:ring-blue-500"
+                />
+                <label
+                  htmlFor="confirmedForFinishedProductInput"
+                  className="ml-2 text-sm font-medium text-gray-700"
+                >
+                  Xác nhận cho nhập kho thành phẩm
+                </label>
+              </div>
+            </div>
+          )}
 
           {/* Ghi chú */}
           <div>

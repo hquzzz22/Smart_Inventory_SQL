@@ -140,14 +140,8 @@ const create = asyncHandler(async (req, res) => {
             HTTP_STATUS.BAD_REQUEST
           );
         }
-        // Đảm bảo warehouse trong lệnh sản xuất khớp với warehouse trong phiếu xuất
-        if (productionOrder.warehouse.toString() !== warehouse._id.toString()) {
-          return errorResponse(
-            res,
-            "Kho trong lệnh sản xuất không khớp với kho trong phiếu xuất",
-            HTTP_STATUS.BAD_REQUEST
-          );
-        }
+        // Lưu ý: productionOrder.warehouse không còn bắt buộc vì có thể xuất từ nhiều kho
+        // Không cần kiểm tra warehouse trong lệnh sản xuất nữa
       }
     }
   }
@@ -363,15 +357,35 @@ const approve = asyncHandler(async (req, res) => {
       );
     }
   } else if (issue.issueType === "SALE") {
-    // Phiếu xuất bán hàng - SALES, DIRECTOR hoặc ADMIN duyệt
-    if (
-      ![USER_ROLES.SALES, USER_ROLES.DIRECTOR, USER_ROLES.ADMIN].includes(
-        req.user.role
-      )
-    ) {
+    // Phiếu xuất bán hàng - MANAGER (quản lý kho thành phẩm), DIRECTOR, ADMIN duyệt
+    const Warehouse = require("../models/Warehouse");
+    const { WAREHOUSE_TYPES } = require("../config/constant");
+    
+    let canApprove = [USER_ROLES.DIRECTOR, USER_ROLES.ADMIN].includes(req.user.role);
+    
+    // MANAGER chỉ được duyệt nếu là quản lý kho thành phẩm và phiếu thuộc kho đó
+    if (req.user.role === USER_ROLES.MANAGER && req.user.warehouse) {
+      const userWarehouse = await Warehouse.findById(req.user.warehouse);
+      if (userWarehouse && userWarehouse.type === WAREHOUSE_TYPES.THANH_PHAM) {
+        const issueWarehouseId = 
+          typeof issue.warehouse === "object" 
+            ? issue.warehouse._id 
+            : issue.warehouse;
+        const userWarehouseId = 
+          typeof req.user.warehouse === "object"
+            ? req.user.warehouse._id
+            : req.user.warehouse;
+        
+        if (issueWarehouseId && issueWarehouseId.toString() === userWarehouseId.toString()) {
+          canApprove = true;
+        }
+      }
+    }
+    
+    if (!canApprove) {
       return errorResponse(
         res,
-        "Chỉ Phòng kinh doanh hoặc Ban giám đốc mới có quyền duyệt phiếu xuất bán hàng",
+        "Chỉ Quản lý kho thành phẩm, Ban giám đốc hoặc Admin mới có quyền duyệt phiếu xuất bán hàng",
         HTTP_STATUS.FORBIDDEN
       );
     }

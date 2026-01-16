@@ -47,4 +47,18 @@ router.post(
   productionOrderController.approve
 );
 
+router.post(
+  "/:id/confirm-finished-product-input",
+  ...productionOrderValidation.getById,
+  validate,
+  productionOrderController.confirmForFinishedProductInput
+);
+
+router.get(
+  "/:id/goods-issues",
+  ...productionOrderValidation.getById,
+  validate,
+  productionOrderController.getRelatedGoodsIssues
+);
+
 module.exports = router;

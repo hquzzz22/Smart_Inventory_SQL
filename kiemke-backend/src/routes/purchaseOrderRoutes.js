@@ -17,4 +17,8 @@ router
   .put(...purchaseOrderValidation.update, validate, purchaseOrderController.update)
   .delete(...purchaseOrderValidation.delete, validate, purchaseOrderController.delete);
 
+router
+  .route("/:id/approve")
+  .post(purchaseOrderController.approve);
+
 module.exports = router;
