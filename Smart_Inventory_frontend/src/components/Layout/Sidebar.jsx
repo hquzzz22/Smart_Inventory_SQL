@@ -50,6 +50,12 @@ const menuItems = [
     roles: ["ADMIN", "MANAGER", "SALES"],
   },
   {
+    path: "/workshops",
+    icon: Factory,
+    label: "Phân xưởng",
+    roles: ["ADMIN", "MANAGER", "SUPPLY"],
+  },
+  {
     path: "/users",
     icon: UserCog,
     label: "Người dùng",

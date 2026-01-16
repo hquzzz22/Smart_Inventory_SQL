@@ -31,8 +31,8 @@ const goodsReceiptSchema = new mongoose.Schema(
       ref: "Supplier",
     },
     workshop: {
-      type: String,
-      trim: true,
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Workshop",
     },
     // Đối với kho thành phẩm nhập từ phân xưởng: có kiểm tra nhà máy
     factoryInspection: {

@@ -58,13 +58,17 @@ if (process.env.NODE_ENV === "development") {
   app.use(morgan("combined"));
 }
 
-// Rate Limiting
-const limiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 phút
-  max: 100, // Giới hạn 100 requests
-  message: "Quá nhiều yêu cầu từ IP này, vui lòng thử lại sau.",
-});
-app.use("/api", limiter);
+// Rate Limiting - Chỉ áp dụng trong production
+if (process.env.NODE_ENV === "production") {
+  const limiter = rateLimit({
+    windowMs: 15 * 60 * 1000, // 15 phút
+    max: 500, // Giới hạn 500 requests (tăng lên để phù hợp với frontend)
+    message: "Quá nhiều yêu cầu từ IP này, vui lòng thử lại sau.",
+    standardHeaders: true, // Return rate limit info in the `RateLimit-*` headers
+    legacyHeaders: false, // Disable the `X-RateLimit-*` headers
+  });
+  app.use("/api", limiter);
+}
 
 // Health Check Endpoint
 app.get("/health", (req, res) => {
@@ -84,6 +88,7 @@ app.use("/api/categories", require("./routes/categoryRoutes"));
 app.use("/api/products", require("./routes/productRoutes"));
 app.use("/api/suppliers", require("./routes/supplierRoutes"));
 app.use("/api/agents", require("./routes/agentRoutes"));
+app.use("/api/workshops", require("./routes/workshopRoutes"));
 app.use("/api/purchase-orders", require("./routes/purchaseOrderRoutes"));
 app.use("/api/production-orders", require("./routes/productionOrderRoutes"));
 app.use("/api/goods-receipts", require("./routes/goodsReceiptRoutes"));

@@ -22,6 +22,7 @@ export default function ProductionOrders() {
   const [orders, setOrders] = useState([]);
   const [products, setProducts] = useState([]);
   const [warehouses, setWarehouses] = useState([]);
+  const [workshops, setWorkshops] = useState([]);
   const [loading, setLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingOrder, setEditingOrder] = useState(null);
@@ -47,10 +48,11 @@ export default function ProductionOrders() {
   const fetchData = async () => {
     try {
       setLoading(true);
-      const [ordersRes, productsRes, warehousesRes] = await Promise.all([
+      const [ordersRes, productsRes, warehousesRes, workshopsRes] = await Promise.all([
         api.get("/production-orders"),
         api.get("/products"),
         api.get("/warehouses"),
+        api.get("/workshops"),
       ]);
 
       const ordersData = ordersRes.data?.data;
@@ -63,6 +65,12 @@ export default function ProductionOrders() {
         ? warehousesData
         : warehousesData?.warehouses || [];
       setWarehouses(allWarehouses);
+
+      const workshopsData = workshopsRes.data?.data;
+      const allWorkshops = Array.isArray(workshopsData)
+        ? workshopsData
+        : workshopsData?.workshops || [];
+      setWorkshops(allWorkshops.filter(w => w.isActive !== false));
 
       const productsData = productsRes.data?.data;
       const allProducts = Array.isArray(productsData)
@@ -90,8 +98,7 @@ export default function ProductionOrders() {
       setFormData({
         code: order.code || "",
         warehouse: order.warehouse?._id || order.warehouse || "",
-        workshop: order.workshop || "",
-        workshopAddress: order.workshopAddress || "",
+        workshop: order.workshop?._id || order.workshop || "",
         receiver: order.receiver || "",
         receiverPhone: order.receiverPhone || "",
         orderDate: order.orderDate
@@ -118,7 +125,6 @@ export default function ProductionOrders() {
         code: "",
         warehouse: "",
         workshop: "",
-        workshopAddress: "",
         receiver: "",
         receiverPhone: "",
         orderDate: new Date().toISOString().split("T")[0],
@@ -243,8 +249,7 @@ export default function ProductionOrders() {
       const payload = {
         code: formData.code.trim().toUpperCase(),
         warehouse: formData.warehouse,
-        workshop: formData.workshop.trim(),
-        workshopAddress: formData.workshopAddress.trim() || undefined,
+        workshop: formData.workshop,
         receiver: formData.receiver.trim(),
         receiverPhone: formData.receiverPhone.trim() || undefined,
         orderDate: formData.orderDate,
@@ -488,29 +493,23 @@ export default function ProductionOrders() {
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-4 mt-4">
-              <Input
-                label="Phân xưởng/Đơn vị sản xuất"
-                name="workshop"
-                value={formData.workshop}
-                onChange={(e) =>
-                  setFormData({ ...formData, workshop: e.target.value })
-                }
-                error={errors.workshop}
-                required
-                placeholder="Tên phân xưởng"
-              />
-
-              <Input
-                label="Địa chỉ phân xưởng"
-                name="workshopAddress"
-                value={formData.workshopAddress}
-                onChange={(e) =>
-                  setFormData({ ...formData, workshopAddress: e.target.value })
-                }
-                placeholder="Địa chỉ (tùy chọn)"
-              />
-            </div>
+            <Select
+              label="Phân xưởng/Đơn vị sản xuất"
+              name="workshop"
+              value={formData.workshop}
+              onChange={(e) =>
+                setFormData({ ...formData, workshop: e.target.value })
+              }
+              options={[
+                { value: "", label: "Chọn phân xưởng" },
+                ...workshops.map((w) => ({
+                  value: w._id,
+                  label: `${w.code} - ${w.name}`,
+                })),
+              ]}
+              error={errors.workshop}
+              required
+            />
 
             <div className="grid grid-cols-2 gap-4 mt-4">
               <Input

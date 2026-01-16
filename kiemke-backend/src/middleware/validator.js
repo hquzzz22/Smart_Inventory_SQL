@@ -321,19 +321,27 @@ agentValidation.create = [
     .isEmail()
     .withMessage("Email người đại diện không hợp lệ"),
   body("taxCode").optional().trim(),
-  body("contractNumber").optional().trim(),
-  body("contractDate")
+];
+
+// Workshop validation
+const workshopValidation = createSimpleValidation();
+workshopValidation.create = [
+  body("code").trim().notEmpty().withMessage("Vui lòng nhập mã phân xưởng"),
+  body("name").trim().notEmpty().withMessage("Vui lòng nhập tên phân xưởng"),
+  body("address").trim().notEmpty().withMessage("Vui lòng nhập địa chỉ"),
+  body("phone")
     .optional()
-    .isISO8601()
-    .withMessage("Ngày ký hợp đồng không hợp lệ"),
-  body("discountRate")
+    .matches(/^[0-9]{10,11}$/)
+    .withMessage("Số điện thoại không hợp lệ"),
+  body("manager.name").optional().trim(),
+  body("manager.phone")
     .optional()
-    .isFloat({ min: 0, max: 100 })
-    .withMessage("Tỷ lệ chiết khấu phải từ 0 đến 100"),
-  body("creditLimit")
+    .matches(/^[0-9]{10,11}$/)
+    .withMessage("Số điện thoại người quản lý không hợp lệ"),
+  body("manager.email")
     .optional()
-    .isFloat({ min: 0 })
-    .withMessage("Hạn mức tín dụng phải lớn hơn hoặc bằng 0"),
+    .isEmail()
+    .withMessage("Email người quản lý không hợp lệ"),
 ];
 
 // PurchaseOrder validation
@@ -403,8 +411,12 @@ productionOrderValidation.create = [
   body("expectedDate")
     .isISO8601()
     .withMessage("Ngày dự kiến xuất hàng không hợp lệ"),
-  body("finishedProducts").isArray({ min: 1 }).withMessage("Phải có ít nhất 1 thành phẩm"),
-  body("finishedProducts.*.product").isMongoId().withMessage("ID thành phẩm không hợp lệ"),
+  body("finishedProducts")
+    .isArray({ min: 1 })
+    .withMessage("Phải có ít nhất 1 thành phẩm"),
+  body("finishedProducts.*.product")
+    .isMongoId()
+    .withMessage("ID thành phẩm không hợp lệ"),
   body("finishedProducts.*.quantity")
     .isFloat({ min: 0.01 })
     .withMessage("Số lượng phải lớn hơn 0"),
@@ -440,6 +452,7 @@ module.exports = {
   categoryValidation,
   supplierValidation,
   agentValidation,
+  workshopValidation,
   purchaseOrderValidation,
   productionOrderValidation,
   goodsReceiptValidation,

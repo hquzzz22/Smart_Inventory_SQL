@@ -18,13 +18,9 @@ const productionOrderSchema = new mongoose.Schema(
     },
     // Phân xưởng/đơn vị sản xuất nhận hàng
     workshop: {
-      type: String,
-      required: [true, "Vui lòng nhập tên phân xưởng/đơn vị sản xuất"],
-      trim: true,
-    },
-    workshopAddress: {
-      type: String,
-      trim: true,
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Workshop",
+      required: [true, "Vui lòng chọn phân xưởng/đơn vị sản xuất"],
     },
     // Người nhận tại phân xưởng
     receiver: {
@@ -116,6 +112,7 @@ productionOrderSchema.index({ warehouse: 1 });
 productionOrderSchema.index({ status: 1 });
 productionOrderSchema.index({ orderDate: -1 });
 productionOrderSchema.index({ workshop: 1 });
+productionOrderSchema.index({ workshop: 1, status: 1 });
 
 // Xử lý dữ liệu trước khi save
 productionOrderSchema.pre("save", async function () {

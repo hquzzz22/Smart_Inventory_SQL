@@ -21,6 +21,7 @@ const getAll = asyncHandler(async (req, res) => {
 
   const orders = await ProductionOrder.find(query)
     .populate("warehouse", "name code type")
+    .populate("workshop", "name code address phone")
     .populate("finishedProducts.product", "name code unit")
     .populate("createdBy", "fullName username")
     .populate("approvedBy", "fullName username")
@@ -40,6 +41,7 @@ const getAll = asyncHandler(async (req, res) => {
 const getById = asyncHandler(async (req, res) => {
   const order = await ProductionOrder.findById(req.params.id)
     .populate("warehouse", "name code type")
+    .populate("workshop", "name code address phone")
     .populate("finishedProducts.product", "name code unit price")
     .populate("createdBy", "fullName username")
     .populate("approvedBy", "fullName username");
@@ -139,6 +141,7 @@ const create = asyncHandler(async (req, res) => {
 
   const populated = await ProductionOrder.findById(order._id)
     .populate("warehouse", "name code type")
+    .populate("workshop", "name code address phone")
     .populate("finishedProducts.product", "name code unit price")
     .populate("createdBy", "fullName username")
     .populate("approvedBy", "fullName username");
@@ -223,6 +226,7 @@ const update = asyncHandler(async (req, res) => {
     { new: true, runValidators: true }
   )
     .populate("warehouse", "name code type")
+    .populate("workshop", "name code address phone")
     .populate("finishedProducts.product", "name code unit price")
     .populate("createdBy", "fullName username")
     .populate("approvedBy", "fullName username");
@@ -268,6 +272,7 @@ const approve = asyncHandler(async (req, res) => {
 
   const populated = await ProductionOrder.findById(order._id)
     .populate("warehouse", "name code type")
+    .populate("workshop", "name code address phone")
     .populate("finishedProducts.product", "name code unit price")
     .populate("createdBy", "fullName username")
     .populate("approvedBy", "fullName username");

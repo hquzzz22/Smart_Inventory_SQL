@@ -11,6 +11,7 @@ export default function GoodsReceipts() {
   const [receipts, setReceipts] = useState([]);
   const [warehouses, setWarehouses] = useState([]);
   const [suppliers, setSuppliers] = useState([]);
+  const [workshops, setWorkshops] = useState([]);
   const [products, setProducts] = useState([]);
   const [purchaseOrders, setPurchaseOrders] = useState([]);
   const [productionOrders, setProductionOrders] = useState([]);
@@ -55,6 +56,7 @@ export default function GoodsReceipts() {
         receiptsRes,
         warehousesRes,
         suppliersRes,
+        workshopsRes,
         productsRes,
         ordersRes,
         productionOrdersRes,
@@ -62,6 +64,7 @@ export default function GoodsReceipts() {
         api.get("/goods-receipts"),
         api.get("/warehouses"),
         api.get("/suppliers"),
+        api.get("/workshops"),
         api.get("/products"),
         api.get("/purchase-orders"),
         api.get("/production-orders?status=APPROVED"),
@@ -79,6 +82,12 @@ export default function GoodsReceipts() {
 
       const suppliersData = suppliersRes.data?.data;
       setSuppliers(suppliersData?.suppliers || suppliersData || []);
+
+      const workshopsData = workshopsRes.data?.data;
+      const allWorkshops = Array.isArray(workshopsData)
+        ? workshopsData
+        : workshopsData?.workshops || [];
+      setWorkshops(allWorkshops.filter(w => w.isActive !== false));
 
       const productsData = productsRes.data?.data;
       setProducts(productsData?.products || productsData || []);
@@ -117,7 +126,7 @@ export default function GoodsReceipts() {
           : new Date().toISOString().split("T")[0],
         sourceType: receipt.sourceType || "SUPPLIER",
         supplier: receipt.supplier?._id || receipt.supplier || "",
-        workshop: receipt.workshop || "",
+        workshop: receipt.workshop?._id || receipt.workshop || "",
         purchaseOrder:
           receipt.purchaseOrder?._id || receipt.purchaseOrder || "",
         productionOrder:
@@ -690,16 +699,22 @@ export default function GoodsReceipts() {
             </div>
           ) : (
             <div>
-              <Input
+              <Select
                 label="Phân xưởng"
                 name="workshop"
                 value={formData.workshop}
                 onChange={(e) =>
                   setFormData({ ...formData, workshop: e.target.value })
                 }
+                options={[
+                  { value: "", label: "Chọn phân xưởng" },
+                  ...workshops.map((w) => ({
+                    value: w._id,
+                    label: `${w.code} - ${w.name}`,
+                  })),
+                ]}
                 error={errors.workshop}
                 required
-                placeholder="Nhập tên phân xưởng"
               />
 
               {/* Lệnh sản xuất cho kho thành phẩm nhập từ phân xưởng */}
@@ -732,7 +747,7 @@ export default function GoodsReceipts() {
                           ...formData,
                           productionOrder: selectedOrderId,
                           // Điền phân xưởng từ lệnh sản xuất
-                          workshop: selectedOrder.workshop || formData.workshop,
+                          workshop: selectedOrder.workshop?._id || selectedOrder.workshop || formData.workshop,
                           // Điền danh sách thành phẩm từ lệnh sản xuất
                           items: selectedOrder.finishedProducts
                             ? selectedOrder.finishedProducts.map((item) => ({
