@@ -291,3 +291,23 @@ export default function PrintReceipt({ receipt, onClose }) {
 }
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

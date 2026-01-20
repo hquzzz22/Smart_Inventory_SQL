@@ -1,138 +1,125 @@
-const mongoose = require("mongoose");
+const { DataTypes } = require("sequelize");
+const { sequelize } = require("../config/database");
 const { STOCK_TAKING_STATUS } = require("../config/constant");
 
-const stockTakingSchema = new mongoose.Schema(
+const StockTaking = sequelize.define(
+  "StockTaking",
   {
-    code: {
-      type: String,
-      required: [true, "Vui lòng nhập mã phiếu kiểm kê"],
-      unique: true,
-      trim: true,
-      uppercase: true,
+    id: {
+      type: DataTypes.INTEGER,
+      primaryKey: true,
+      autoIncrement: true,
     },
-    warehouse: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "Warehouse",
-      required: [true, "Vui lòng chọn kho kiểm kê"],
+    code: {
+      type: DataTypes.STRING,
+      allowNull: false,
+      unique: true,
+      validate: {
+        notEmpty: true,
+      },
+      set(value) {
+        this.setDataValue("code", value?.trim().toUpperCase());
+      },
+    },
+    warehouseId: {
+      type: DataTypes.INTEGER,
+      allowNull: false,
+      references: {
+        model: "Warehouses",
+        key: "id",
+      },
     },
     stockTakingDate: {
-      type: Date,
-      default: Date.now,
-      required: true,
+      type: DataTypes.DATE,
+      allowNull: false,
+      defaultValue: DataTypes.NOW,
     },
-    items: [
-      {
-        product: {
-          type: mongoose.Schema.Types.ObjectId,
-          ref: "Product",
-          required: true,
-        },
-        systemQuantity: {
-          type: Number,
-          required: true,
-          default: 0,
-        },
-        actualQuantity: {
-          type: Number,
-          required: true,
-          default: 0,
-        },
-        difference: {
-          type: Number,
-          default: 0,
-        },
-        price: {
-          type: Number,
-          required: true,
-        },
-        differenceValue: {
-          type: Number,
-          default: 0,
-        },
-        note: String,
-      },
-    ],
+    items: {
+      type: DataTypes.JSON,
+      allowNull: false,
+      defaultValue: [],
+    },
     totalDifference: {
-      type: Number,
-      default: 0,
+      type: DataTypes.DECIMAL(15, 2),
+      defaultValue: 0,
     },
     totalDifferenceValue: {
-      type: Number,
-      default: 0,
+      type: DataTypes.DECIMAL(15, 2),
+      defaultValue: 0,
     },
     status: {
-      type: String,
-      enum: Object.values(STOCK_TAKING_STATUS),
-      default: STOCK_TAKING_STATUS.DRAFT,
+      type: DataTypes.ENUM(...Object.values(STOCK_TAKING_STATUS)),
+      allowNull: false,
+      defaultValue: STOCK_TAKING_STATUS.DRAFT,
     },
     reason: {
-      type: String,
-      trim: true,
+      type: DataTypes.TEXT,
+      allowNull: true,
     },
     solution: {
-      type: String,
-      trim: true,
+      type: DataTypes.TEXT,
+      allowNull: true,
     },
-    createdBy: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "User",
-      required: true,
+    createdById: {
+      type: DataTypes.INTEGER,
+      allowNull: false,
+      references: {
+        model: "Users",
+        key: "id",
+      },
     },
-    approvedBy: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "User",
+    approvedById: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      references: {
+        model: "Users",
+        key: "id",
+      },
     },
     approvedDate: {
-      type: Date,
+      type: DataTypes.DATE,
+      allowNull: true,
     },
-    team: [
-      {
-        member: {
-          type: mongoose.Schema.Types.ObjectId,
-          ref: "User",
-        },
-        role: {
-          type: String,
-          enum: ["LEADER", "MEMBER"],
-        },
-      },
-    ],
+    team: {
+      type: DataTypes.JSON,
+      allowNull: true,
+      defaultValue: [],
+    },
     note: {
-      type: String,
-      trim: true,
+      type: DataTypes.TEXT,
+      allowNull: true,
     },
   },
   {
-    timestamps: true,
+    tableName: "StockTakings",
+    indexes: [
+      { fields: ["warehouseId"] },
+      { fields: ["status"] },
+      { fields: ["stockTakingDate"] },
+      { fields: ["code"], unique: true },
+    ],
+    hooks: {
+      beforeSave: async (stockTaking) => {
+        stockTaking.totalDifference = 0;
+        stockTaking.totalDifferenceValue = 0;
+
+        if (stockTaking.items && Array.isArray(stockTaking.items)) {
+          stockTaking.items.forEach((item) => {
+            item.difference = (parseFloat(item.actualQuantity) || 0) - (parseFloat(item.systemQuantity) || 0);
+            item.differenceValue = item.difference * (parseFloat(item.price) || 0);
+
+            stockTaking.totalDifference += item.difference;
+            stockTaking.totalDifferenceValue += item.differenceValue;
+          });
+        }
+      },
+    },
   }
 );
 
-// Index
-// code đã có unique: true nên không cần index riêng
-stockTakingSchema.index({ warehouse: 1 });
-stockTakingSchema.index({ status: 1 });
-stockTakingSchema.index({ stockTakingDate: -1 });
+// Virtual để kiểm tra có chênh lệch không (sẽ được xử lý ở application level)
+StockTaking.prototype.getHasDifference = function () {
+  return parseFloat(this.totalDifference) !== 0;
+};
 
-// Tính toán chênh lệch trước khi save
-stockTakingSchema.pre("save", async function () {
-  this.totalDifference = 0;
-  this.totalDifferenceValue = 0;
-
-  this.items.forEach((item) => {
-    item.difference = item.actualQuantity - item.systemQuantity;
-    item.differenceValue = item.difference * item.price;
-
-    this.totalDifference += item.difference;
-    this.totalDifferenceValue += item.differenceValue;
-  });
-});
-
-// Virtual để kiểm tra có chênh lệch không
-stockTakingSchema.virtual("hasDifference").get(function () {
-  return this.totalDifference !== 0;
-});
-
-stockTakingSchema.set("toJSON", { virtuals: true });
-stockTakingSchema.set("toObject", { virtuals: true });
-
-module.exports = mongoose.model("StockTaking", stockTakingSchema);
+module.exports = StockTaking;

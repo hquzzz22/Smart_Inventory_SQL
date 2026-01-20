@@ -1,4 +1,12 @@
-const ProductionOrder = require("../models/ProductionOrder");
+const {
+  ProductionOrder,
+  Warehouse,
+  Workshop,
+  User,
+  Product,
+  GoodsIssue,
+} = require("../models");
+const { Op } = require("sequelize");
 const {
   successResponse,
   errorResponse,
@@ -12,41 +20,131 @@ const {
 } = require("../config/constant");
 const { asyncHandler } = require("../middleware/errorHandler");
 
+// Helper function để populate finishedProducts.product
+const populateFinishedProducts = async (finishedProducts) => {
+  if (!finishedProducts || !Array.isArray(finishedProducts)) return finishedProducts;
+  
+  const productIds = finishedProducts
+    .map((item) => item.product || item.productId)
+    .filter(Boolean);
+  
+  if (productIds.length === 0) return finishedProducts;
+  
+  const products = await Product.findAll({
+    where: { id: { [Op.in]: productIds } },
+    attributes: ["id", "name", "code", "unit", "price"],
+  });
+  
+  const productMap = {};
+  products.forEach((p) => {
+    productMap[p.id] = p;
+  });
+  
+  return finishedProducts.map((item) => ({
+    ...item,
+    product: productMap[item.product || item.productId] || null,
+  }));
+};
+
 const getAll = asyncHandler(async (req, res) => {
   const { page = 1, limit = 10, search, status, warehouse } = req.query;
-  const query = {};
-  if (search) query.code = { $regex: search, $options: "i" };
-  if (status) query.status = status;
-  if (warehouse) query.warehouse = warehouse;
+  const where = {};
+  
+  if (search) {
+    where.code = { [Op.like]: `%${search}%` };
+  }
+  if (status) where.status = status;
+  if (warehouse) where.warehouseId = warehouse;
 
-  const orders = await ProductionOrder.find(query)
-    .populate("warehouse", "name code type")
-    .populate("workshop", "name code address phone")
-    .populate("finishedProducts.product", "name code unit")
-    .populate("createdBy", "fullName username")
-    .populate("approvedBy", "fullName username")
-    .populate("confirmedBy", "fullName username")
-    .limit(limit * 1)
-    .skip((page - 1) * limit)
-    .sort({ createdAt: -1 });
+  const offset = (page - 1) * limit;
+  const { count, rows: orders } = await ProductionOrder.findAndCountAll({
+    where,
+    include: [
+      {
+        model: Warehouse,
+        as: "warehouse",
+        attributes: ["id", "name", "code", "type"],
+        required: false,
+      },
+      {
+        model: Workshop,
+        as: "workshop",
+        attributes: ["id", "name", "code", "address", "phone"],
+      },
+      {
+        model: User,
+        as: "createdBy",
+        attributes: ["id", "fullName", "username"],
+      },
+      {
+        model: User,
+        as: "approvedBy",
+        attributes: ["id", "fullName", "username"],
+        required: false,
+      },
+      {
+        model: User,
+        as: "confirmedBy",
+        attributes: ["id", "fullName", "username"],
+        required: false,
+      },
+    ],
+    limit: parseInt(limit),
+    offset: parseInt(offset),
+    order: [["createdAt", "DESC"]],
+  });
 
-  const total = await ProductionOrder.countDocuments(query);
+  // Populate finishedProducts.product cho từng order
+  const ordersWithProducts = await Promise.all(
+    orders.map(async (order) => {
+      const orderData = order.toJSON();
+      orderData.finishedProducts = await populateFinishedProducts(orderData.finishedProducts);
+      return orderData;
+    })
+  );
+
   return successResponse(res, {
-    orders,
-    totalPages: Math.ceil(total / limit),
-    currentPage: page,
-    total,
+    orders: ordersWithProducts,
+    totalPages: Math.ceil(count / limit),
+    currentPage: parseInt(page),
+    total: count,
   });
 });
 
 const getById = asyncHandler(async (req, res) => {
-  const order = await ProductionOrder.findById(req.params.id)
-    .populate("warehouse", "name code type")
-    .populate("workshop", "name code address phone")
-    .populate("finishedProducts.product", "name code unit price")
-    .populate("createdBy", "fullName username")
-    .populate("approvedBy", "fullName username")
-    .populate("confirmedBy", "fullName username");
+  const order = await ProductionOrder.findByPk(req.params.id, {
+    include: [
+      {
+        model: Warehouse,
+        as: "warehouse",
+        attributes: ["id", "name", "code", "type"],
+        required: false,
+      },
+      {
+        model: Workshop,
+        as: "workshop",
+        attributes: ["id", "name", "code", "address", "phone"],
+      },
+      {
+        model: User,
+        as: "createdBy",
+        attributes: ["id", "fullName", "username"],
+      },
+      {
+        model: User,
+        as: "approvedBy",
+        attributes: ["id", "fullName", "username"],
+        required: false,
+      },
+      {
+        model: User,
+        as: "confirmedBy",
+        attributes: ["id", "fullName", "username"],
+        required: false,
+      },
+    ],
+  });
+  
   if (!order) {
     return errorResponse(
       res,
@@ -54,17 +152,17 @@ const getById = asyncHandler(async (req, res) => {
       HTTP_STATUS.NOT_FOUND
     );
   }
-  return successResponse(res, order);
+  
+  const orderData = order.toJSON();
+  orderData.finishedProducts = await populateFinishedProducts(orderData.finishedProducts);
+  
+  return successResponse(res, orderData);
 });
 
 const create = asyncHandler(async (req, res) => {
-  const Warehouse = require("../models/Warehouse");
-
   // Kiểm tra quyền: Chỉ ADMIN và DIRECTOR được tạo lệnh sản xuất
   if (
-    ![USER_ROLES.ADMIN, USER_ROLES.DIRECTOR].includes(
-      req.user.role
-    )
+    ![USER_ROLES.ADMIN, USER_ROLES.DIRECTOR].includes(req.user.role)
   ) {
     return errorResponse(
       res,
@@ -72,9 +170,6 @@ const create = asyncHandler(async (req, res) => {
       HTTP_STATUS.FORBIDDEN
     );
   }
-
-  // Không yêu cầu warehouse vì có thể xuất từ nhiều kho
-  // Bỏ phần kiểm tra warehouse
 
   // Validate finishedProducts
   if (
@@ -90,18 +185,26 @@ const create = asyncHandler(async (req, res) => {
   }
 
   // Chuẩn bị dữ liệu
-  // Không cần duyệt nữa, set trực tiếp là APPROVED
   const orderData = {
     ...req.body,
-    createdBy: req.user.id,
+    createdById: req.user.id,
     status: PRODUCTION_ORDER_STATUS.APPROVED, // Tự động approved vì do ADMIN/DIRECTOR tạo
-    approvedBy: req.user.id,
+    approvedById: req.user.id,
     approvedDate: new Date(),
   };
+
+  // Map workshop/workshopId từ payload
+  if (orderData.workshop !== undefined) {
+    orderData.workshopId = orderData.workshop;
+    delete orderData.workshop;
+  }
+  if (orderData.workshopId === "" || orderData.workshopId === null || orderData.workshopId === undefined) {
+    return errorResponse(res, "Phân xưởng/đơn vị sản xuất là bắt buộc", HTTP_STATUS.BAD_REQUEST);
+  }
   
-  // Xóa warehouse nếu có (không cần thiết)
-  if (orderData.warehouse === "" || orderData.warehouse === null || orderData.warehouse === undefined) {
-    delete orderData.warehouse;
+  // Xử lý warehouseId
+  if (orderData.warehouseId === "" || orderData.warehouseId === null || orderData.warehouseId === undefined) {
+    orderData.warehouseId = null;
   }
 
   // Convert date strings to Date objects
@@ -131,18 +234,41 @@ const create = asyncHandler(async (req, res) => {
 
   const order = await ProductionOrder.create(orderData);
 
-  const populated = await ProductionOrder.findById(order._id)
-    .populate("warehouse", "name code type")
-    .populate("workshop", "name code address phone")
-    .populate("finishedProducts.product", "name code unit price")
-    .populate("createdBy", "fullName username")
-    .populate("approvedBy", "fullName username");
+  const populated = await ProductionOrder.findByPk(order.id, {
+    include: [
+      {
+        model: Warehouse,
+        as: "warehouse",
+        attributes: ["id", "name", "code", "type"],
+        required: false,
+      },
+      {
+        model: Workshop,
+        as: "workshop",
+        attributes: ["id", "name", "code", "address", "phone"],
+      },
+      {
+        model: User,
+        as: "createdBy",
+        attributes: ["id", "fullName", "username"],
+      },
+      {
+        model: User,
+        as: "approvedBy",
+        attributes: ["id", "fullName", "username"],
+        required: false,
+      },
+    ],
+  });
+  
+  const populatedData = populated.toJSON();
+  populatedData.finishedProducts = await populateFinishedProducts(populatedData.finishedProducts);
 
-  return createdResponse(res, populated);
+  return createdResponse(res, populatedData);
 });
 
 const update = asyncHandler(async (req, res) => {
-  const oldOrder = await ProductionOrder.findById(req.params.id);
+  const oldOrder = await ProductionOrder.findByPk(req.params.id);
   if (!oldOrder) {
     return errorResponse(
       res,
@@ -151,24 +277,31 @@ const update = asyncHandler(async (req, res) => {
     );
   }
 
-  // Chỉ Admin mới được chỉnh sửa khi đã được duyệt hoặc đang sản xuất
+  // Chỉ Admin và Ban giám đốc mới được chỉnh sửa khi đã được duyệt hoặc đang sản xuất
   if (
     (oldOrder.status === PRODUCTION_ORDER_STATUS.APPROVED ||
       oldOrder.status === PRODUCTION_ORDER_STATUS.IN_PROGRESS ||
       oldOrder.status === PRODUCTION_ORDER_STATUS.COMPLETED) &&
-    req.user.role !== USER_ROLES.ADMIN
+    ![USER_ROLES.ADMIN, USER_ROLES.DIRECTOR].includes(req.user.role)
   ) {
     return errorResponse(
       res,
-      "Chỉ Admin mới có quyền chỉnh sửa lệnh sản xuất đã được duyệt hoặc đang thực hiện",
+      "Chỉ Admin hoặc Ban giám đốc mới có quyền chỉnh sửa lệnh sản xuất đã được duyệt hoặc đang thực hiện",
       HTTP_STATUS.FORBIDDEN
     );
   }
 
-  // Không yêu cầu warehouse nữa, bỏ phần kiểm tra
-
   // Chuẩn bị dữ liệu
   const orderData = { ...req.body };
+
+  // Map workshop/workshopId từ payload
+  if (orderData.workshop !== undefined) {
+    orderData.workshopId = orderData.workshop;
+    delete orderData.workshop;
+  }
+  if (orderData.workshopId === "" || orderData.workshopId === null || orderData.workshopId === undefined) {
+    return errorResponse(res, "Phân xưởng/đơn vị sản xuất là bắt buộc", HTTP_STATUS.BAD_REQUEST);
+  }
 
   // Convert date strings to Date objects
   if (orderData.orderDate && typeof orderData.orderDate === "string") {
@@ -193,23 +326,44 @@ const update = asyncHandler(async (req, res) => {
     }
   }
 
-  const order = await ProductionOrder.findByIdAndUpdate(
-    req.params.id,
-    orderData,
-    { new: true, runValidators: true }
-  )
-    .populate("warehouse", "name code type")
-    .populate("workshop", "name code address phone")
-    .populate("finishedProducts.product", "name code unit price")
-    .populate("createdBy", "fullName username")
-    .populate("approvedBy", "fullName username");
+  await oldOrder.update(orderData);
 
-  return successResponse(res, order);
+  const updated = await ProductionOrder.findByPk(oldOrder.id, {
+    include: [
+      {
+        model: Warehouse,
+        as: "warehouse",
+        attributes: ["id", "name", "code", "type"],
+        required: false,
+      },
+      {
+        model: Workshop,
+        as: "workshop",
+        attributes: ["id", "name", "code", "address", "phone"],
+      },
+      {
+        model: User,
+        as: "createdBy",
+        attributes: ["id", "fullName", "username"],
+      },
+      {
+        model: User,
+        as: "approvedBy",
+        attributes: ["id", "fullName", "username"],
+        required: false,
+      },
+    ],
+  });
+  
+  const updatedData = updated.toJSON();
+  updatedData.finishedProducts = await populateFinishedProducts(updatedData.finishedProducts);
+
+  return successResponse(res, updatedData);
 });
 
 // Duyệt lệnh sản xuất (chỉ DIRECTOR hoặc ADMIN)
 const approve = asyncHandler(async (req, res) => {
-  const order = await ProductionOrder.findById(req.params.id);
+  const order = await ProductionOrder.findByPk(req.params.id);
   if (!order) {
     return errorResponse(
       res,
@@ -238,23 +392,47 @@ const approve = asyncHandler(async (req, res) => {
     );
   }
 
-  order.status = PRODUCTION_ORDER_STATUS.APPROVED;
-  order.approvedBy = req.user.id;
-  order.approvedDate = new Date();
-  await order.save();
+  await order.update({
+    status: PRODUCTION_ORDER_STATUS.APPROVED,
+    approvedById: req.user.id,
+    approvedDate: new Date(),
+  });
 
-  const populated = await ProductionOrder.findById(order._id)
-    .populate("warehouse", "name code type")
-    .populate("workshop", "name code address phone")
-    .populate("finishedProducts.product", "name code unit price")
-    .populate("createdBy", "fullName username")
-    .populate("approvedBy", "fullName username");
+  const populated = await ProductionOrder.findByPk(order.id, {
+    include: [
+      {
+        model: Warehouse,
+        as: "warehouse",
+        attributes: ["name", "code", "type"],
+        required: false,
+      },
+      {
+        model: Workshop,
+        as: "workshop",
+        attributes: ["name", "code", "address", "phone"],
+      },
+      {
+        model: User,
+        as: "createdBy",
+        attributes: ["fullName", "username"],
+      },
+      {
+        model: User,
+        as: "approvedBy",
+        attributes: ["fullName", "username"],
+        required: false,
+      },
+    ],
+  });
+  
+  const populatedData = populated.toJSON();
+  populatedData.finishedProducts = await populateFinishedProducts(populatedData.finishedProducts);
 
-  return successResponse(res, populated, "Duyệt lệnh sản xuất thành công");
+  return successResponse(res, populatedData, "Duyệt lệnh sản xuất thành công");
 });
 
 const deleteOrder = asyncHandler(async (req, res) => {
-  const order = await ProductionOrder.findById(req.params.id);
+  const order = await ProductionOrder.findByPk(req.params.id);
   if (!order) {
     return errorResponse(
       res,
@@ -263,11 +441,12 @@ const deleteOrder = asyncHandler(async (req, res) => {
     );
   }
 
-  // Không cho phép xóa khi đã được duyệt
+  // Không cho phép xóa khi đã được duyệt (trừ ADMIN và Ban giám đốc)
   if (
-    order.status === PRODUCTION_ORDER_STATUS.APPROVED ||
-    order.status === PRODUCTION_ORDER_STATUS.IN_PROGRESS ||
-    order.status === PRODUCTION_ORDER_STATUS.COMPLETED
+    (order.status === PRODUCTION_ORDER_STATUS.APPROVED ||
+      order.status === PRODUCTION_ORDER_STATUS.IN_PROGRESS ||
+      order.status === PRODUCTION_ORDER_STATUS.COMPLETED) &&
+    ![USER_ROLES.ADMIN, USER_ROLES.DIRECTOR].includes(req.user.role)
   ) {
     return errorResponse(
       res,
@@ -276,13 +455,13 @@ const deleteOrder = asyncHandler(async (req, res) => {
     );
   }
 
-  await order.deleteOne();
+  await order.destroy();
   return successResponse(res, null, "Xóa lệnh sản xuất thành công");
 });
 
 // Xác nhận lệnh sản xuất cho nhập kho thành phẩm
 const confirmForFinishedProductInput = asyncHandler(async (req, res) => {
-  const order = await ProductionOrder.findById(req.params.id);
+  const order = await ProductionOrder.findByPk(req.params.id);
   if (!order) {
     return errorResponse(
       res,
@@ -301,11 +480,10 @@ const confirmForFinishedProductInput = asyncHandler(async (req, res) => {
   }
 
   // Kiểm tra quyền: ADMIN, DIRECTOR, hoặc MANAGER của kho thành phẩm
-  const Warehouse = require("../models/Warehouse");
   let canConfirm = [USER_ROLES.ADMIN, USER_ROLES.DIRECTOR].includes(req.user.role);
   
-  if (!canConfirm && req.user.role === USER_ROLES.MANAGER && req.user.warehouse) {
-    const userWarehouse = await Warehouse.findById(req.user.warehouse);
+  if (!canConfirm && req.user.role === USER_ROLES.MANAGER && req.user.warehouseId) {
+    const userWarehouse = await Warehouse.findByPk(req.user.warehouseId);
     if (userWarehouse && userWarehouse.type === WAREHOUSE_TYPES.THANH_PHAM) {
       canConfirm = true;
     }
@@ -328,31 +506,58 @@ const confirmForFinishedProductInput = asyncHandler(async (req, res) => {
     );
   }
 
-  order.confirmedForFinishedProductInput = true;
-  order.confirmedBy = req.user.id;
-  order.confirmedDate = new Date();
-  await order.save();
+  await order.update({
+    confirmedForFinishedProductInput: true,
+    confirmedById: req.user.id,
+    confirmedDate: new Date(),
+  });
 
-  const populated = await ProductionOrder.findById(order._id)
-    .populate("warehouse", "name code type")
-    .populate("workshop", "name code address phone")
-    .populate("finishedProducts.product", "name code unit price")
-    .populate("createdBy", "fullName username")
-    .populate("approvedBy", "fullName username")
-    .populate("confirmedBy", "fullName username");
+  const populated = await ProductionOrder.findByPk(order.id, {
+    include: [
+      {
+        model: Warehouse,
+        as: "warehouse",
+        attributes: ["name", "code", "type"],
+        required: false,
+      },
+      {
+        model: Workshop,
+        as: "workshop",
+        attributes: ["name", "code", "address", "phone"],
+      },
+      {
+        model: User,
+        as: "createdBy",
+        attributes: ["fullName", "username"],
+      },
+      {
+        model: User,
+        as: "approvedBy",
+        attributes: ["fullName", "username"],
+        required: false,
+      },
+      {
+        model: User,
+        as: "confirmedBy",
+        attributes: ["fullName", "username"],
+        required: false,
+      },
+    ],
+  });
+  
+  const populatedData = populated.toJSON();
+  populatedData.finishedProducts = await populateFinishedProducts(populatedData.finishedProducts);
 
   return successResponse(
     res,
-    populated,
+    populatedData,
     "Xác nhận lệnh sản xuất cho nhập kho thành phẩm thành công"
   );
 });
 
 // Lấy danh sách phiếu xuất liên quan đến lệnh sản xuất
 const getRelatedGoodsIssues = asyncHandler(async (req, res) => {
-  const GoodsIssue = require("../models/GoodsIssue");
-  
-  const order = await ProductionOrder.findById(req.params.id);
+  const order = await ProductionOrder.findByPk(req.params.id);
   if (!order) {
     return errorResponse(
       res,
@@ -361,22 +566,64 @@ const getRelatedGoodsIssues = asyncHandler(async (req, res) => {
     );
   }
 
-  // Lấy tất cả phiếu xuất có productionOrder trùng với lệnh sản xuất này
-  const goodsIssues = await GoodsIssue.find({
-    productionOrder: order._id,
-    issueType: "PRODUCTION",
-  })
-    .populate("warehouse", "name code type")
-    .populate("items.product", "name code unit")
-    .populate("createdBy", "fullName username")
-    .sort({ issueDate: -1 });
+  // Lấy tất cả phiếu xuất có productionOrderId trùng với lệnh sản xuất này
+  const goodsIssues = await GoodsIssue.findAll({
+    where: {
+      productionOrderId: order.id,
+      issueType: "PRODUCTION",
+    },
+    include: [
+      {
+        model: Warehouse,
+        as: "warehouse",
+        attributes: ["name", "code", "type"],
+      },
+      {
+        model: User,
+        as: "createdBy",
+        attributes: ["fullName", "username"],
+      },
+    ],
+    order: [["issueDate", "DESC"]],
+  });
+
+  // Populate items.product cho từng goods issue
+  const goodsIssuesWithProducts = await Promise.all(
+    goodsIssues.map(async (issue) => {
+      const issueData = issue.toJSON();
+      // Helper function tương tự như trong purchaseOrderController
+      if (issueData.items && Array.isArray(issueData.items)) {
+        const productIds = issueData.items
+          .map((item) => item.product || item.productId)
+          .filter(Boolean);
+        
+        if (productIds.length > 0) {
+          const products = await Product.findAll({
+            where: { id: { [Op.in]: productIds } },
+            attributes: ["id", "name", "code", "unit"],
+          });
+          
+          const productMap = {};
+          products.forEach((p) => {
+            productMap[p.id] = p;
+          });
+          
+          issueData.items = issueData.items.map((item) => ({
+            ...item,
+            product: productMap[item.product || item.productId] || null,
+          }));
+        }
+      }
+      return issueData;
+    })
+  );
 
   return successResponse(res, {
     order: {
-      _id: order._id,
+      id: order.id,
       code: order.code,
     },
-    goodsIssues,
+    goodsIssues: goodsIssuesWithProducts,
   });
 });
 

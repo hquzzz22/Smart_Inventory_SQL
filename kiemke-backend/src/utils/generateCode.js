@@ -1,21 +1,30 @@
 const moment = require("moment");
+const { Op } = require("sequelize");
 
-// Tạo mã tự động với prefix và số thứ tự
+// Tạo mã tự động với prefix và số thứ tự (dùng Sequelize)
 const generateCode = async (Model, prefix, length = 5) => {
   const date = moment().format("YYMMDD");
-  const pattern = new RegExp(`^${prefix}${date}`);
+  const pattern = `${prefix}${date}%`;
 
-  // Tìm mã cuối cùng trong ngày
-  const lastDoc = await Model.findOne({ code: pattern })
-    .sort({ code: -1 })
-    .select("code");
+  // Tìm mã cuối cùng trong ngày (dùng Sequelize)
+  const lastDoc = await Model.findOne({
+    where: {
+      code: {
+        [Op.like]: pattern,
+      },
+    },
+    order: [["code", "DESC"]],
+    attributes: ["code"],
+  });
 
   let sequence = 1;
 
-  if (lastDoc) {
+  if (lastDoc && lastDoc.code) {
     // Lấy số thứ tự từ mã cuối cùng
     const lastSequence = parseInt(lastDoc.code.slice(-length));
-    sequence = lastSequence + 1;
+    if (!isNaN(lastSequence)) {
+      sequence = lastSequence + 1;
+    }
   }
 
   // Format: PREFIX + YYMMDD + SEQUENCE

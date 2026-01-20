@@ -95,7 +95,7 @@ const userValidation = {
         "DIRECTOR",
       ])
       .withMessage("Vai trò không hợp lệ"),
-    body("warehouse").optional().isMongoId().withMessage("ID kho không hợp lệ"),
+    body("warehouse").optional().isInt().withMessage("ID kho không hợp lệ"),
   ],
 };
 
@@ -112,7 +112,7 @@ const productValidation = {
     body("category")
       .notEmpty()
       .withMessage("Vui lòng chọn danh mục")
-      .isMongoId()
+      .isInt()
       .withMessage("ID danh mục không hợp lệ"),
     body("unit").notEmpty().withMessage("Vui lòng chọn đơn vị tính"),
     body("price")
@@ -123,7 +123,7 @@ const productValidation = {
     body("warehouse")
       .notEmpty()
       .withMessage("Vui lòng chọn kho")
-      .isMongoId()
+      .isInt()
       .withMessage("ID kho không hợp lệ"),
     body("minStock")
       .optional()
@@ -162,11 +162,11 @@ const warehouseValidation = {
       .withMessage("Loại kho không hợp lệ"),
     body("manager")
       .optional()
-      .isMongoId()
+      .isInt()
       .withMessage("ID người quản lý không hợp lệ"),
     body("keeper")
       .optional()
-      .isMongoId()
+      .isInt()
       .withMessage("ID thủ kho không hợp lệ"),
   ],
 };
@@ -174,10 +174,10 @@ const warehouseValidation = {
 // Validation rules cho GoodsReceipt
 const goodsReceiptValidation = {
   create: [
-    body("warehouse")
+    body("warehouseId")
       .notEmpty()
       .withMessage("Vui lòng chọn kho nhập")
-      .isMongoId()
+      .isInt()
       .withMessage("ID kho không hợp lệ"),
     body("sourceType")
       .notEmpty()
@@ -192,7 +192,7 @@ const goodsReceiptValidation = {
     body("items.*.product")
       .notEmpty()
       .withMessage("Vui lòng chọn sản phẩm")
-      .isMongoId()
+      .isInt()
       .withMessage("ID sản phẩm không hợp lệ"),
     body("items.*.quantity")
       .isNumeric()
@@ -210,10 +210,16 @@ const goodsReceiptValidation = {
 // Validation rules cho GoodsIssue
 const goodsIssueValidation = {
   create: [
-    body("warehouse")
+    // New payload uses Sequelize-style foreign keys: warehouseId/agentId/productionOrderId
+    // Keep backward-compat with old field name `warehouse` (optional).
+    body("warehouseId")
       .notEmpty()
       .withMessage("Vui lòng chọn kho xuất")
-      .isMongoId()
+      .isInt()
+      .withMessage("ID kho không hợp lệ"),
+    body("warehouse")
+      .optional()
+      .isInt()
       .withMessage("ID kho không hợp lệ"),
     body("issueType")
       .notEmpty()
@@ -228,7 +234,7 @@ const goodsIssueValidation = {
     body("items.*.product")
       .notEmpty()
       .withMessage("Vui lòng chọn sản phẩm")
-      .isMongoId()
+      .isInt()
       .withMessage("ID sản phẩm không hợp lệ"),
     body("items.*.quantity")
       .isNumeric()
@@ -249,10 +255,10 @@ const createSimpleValidation = () => ({
     query("page").optional().isInt({ min: 1 }),
     query("limit").optional().isInt({ min: 1 }),
   ],
-  getById: [param("id").isMongoId().withMessage("ID không hợp lệ")],
+  getById: [param("id").isInt().withMessage("ID không hợp lệ")],
   create: [],
-  update: [param("id").isMongoId().withMessage("ID không hợp lệ")],
-  delete: [param("id").isMongoId().withMessage("ID không hợp lệ")],
+  update: [param("id").isInt().withMessage("ID không hợp lệ")],
+    delete: [param("id").isInt().withMessage("ID không hợp lệ")],
 });
 
 // Thêm các validation còn thiếu
@@ -353,13 +359,13 @@ purchaseOrderValidation.create = [
     .withMessage("Loại đơn hàng không hợp lệ"),
   body("supplier")
     .optional()
-    .isMongoId()
+    .isInt()
     .withMessage("ID nhà cung cấp không hợp lệ"),
-  body("agent").optional().isMongoId().withMessage("ID đại lý không hợp lệ"),
-  body("warehouse").isMongoId().withMessage("ID kho không hợp lệ"),
+  body("agent").optional().isInt().withMessage("ID đại lý không hợp lệ"),
+  body("warehouse").isInt().withMessage("ID kho không hợp lệ"),
   body("sourceWarehouse")
     .optional()
-    .isMongoId()
+    .isInt()
     .withMessage("ID kho nguồn không hợp lệ"),
   body("orderDate")
     .optional()
@@ -369,7 +375,7 @@ purchaseOrderValidation.create = [
     .isISO8601()
     .withMessage("Ngày dự kiến nhận hàng không hợp lệ"),
   body("items").isArray({ min: 1 }).withMessage("Phải có ít nhất 1 mặt hàng"),
-  body("items.*.product").isMongoId().withMessage("ID sản phẩm không hợp lệ"),
+  body("items.*.product").isInt().withMessage("ID sản phẩm không hợp lệ"),
   body("items.*.quantity")
     .isFloat({ min: 0.01 })
     .withMessage("Số lượng phải lớn hơn 0"),
@@ -395,10 +401,10 @@ purchaseOrderValidation.create = [
 const productionOrderValidation = createSimpleValidation();
 productionOrderValidation.create = [
   body("code").notEmpty().withMessage("Vui lòng nhập số lệnh sản xuất"),
-  body("warehouse").optional().isMongoId().withMessage("ID kho không hợp lệ"), // Không bắt buộc
+  body("warehouse").optional().isInt().withMessage("ID kho không hợp lệ"), // Không bắt buộc
   body("workshop")
-    .isMongoId()
-    .withMessage("Vui lòng chọn phân xưởng/đơn vị sản xuất"), // Phải là ObjectId
+    .isInt()
+    .withMessage("Vui lòng chọn phân xưởng/đơn vị sản xuất"),
   body("receiver")
     .trim()
     .notEmpty()
@@ -414,7 +420,7 @@ productionOrderValidation.create = [
     .isArray({ min: 1 })
     .withMessage("Phải có ít nhất 1 thành phẩm"),
   body("finishedProducts.*.product")
-    .isMongoId()
+    .isInt()
     .withMessage("ID thành phẩm không hợp lệ"),
   body("finishedProducts.*.quantity")
     .isFloat({ min: 0.01 })
@@ -433,7 +439,7 @@ const inventoryValidation = {
 // StockTaking validation
 const stockTakingValidation = createSimpleValidation();
 stockTakingValidation.create = [
-  body("warehouse").isMongoId().withMessage("ID kho không hợp lệ"),
+  body("warehouse").isInt().withMessage("ID kho không hợp lệ"),
   body("items").isArray({ min: 1 }).withMessage("Phải có ít nhất 1 mặt hàng"),
 ];
 

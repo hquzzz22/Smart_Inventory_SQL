@@ -1,6 +1,16 @@
-const GoodsReceipt = require("../models/GoodsReceipt");
-const InventoryCard = require("../models/InventoryCard");
-const Product = require("../models/Product");
+const {
+  GoodsReceipt,
+  InventoryCard,
+  Product,
+  Warehouse,
+  Supplier,
+  Workshop,
+  PurchaseOrder,
+  ProductionOrder,
+  User,
+} = require("../models");
+const { generateGoodsReceiptCode } = require("../utils/generateCode");
+const { Op } = require("sequelize");
 const {
   successResponse,
   errorResponse,
@@ -10,44 +20,231 @@ const {
   HTTP_STATUS,
   TRANSACTION_TYPES,
   GOODS_RECEIPT_STATUS,
+  USER_ROLES,
+  WAREHOUSE_TYPES,
 } = require("../config/constant");
 const { asyncHandler } = require("../middleware/errorHandler");
 
+// Helper function để populate items.product
+const populateItemsProduct = async (items) => {
+  if (!items || !Array.isArray(items)) return items;
+  
+  // Lấy productId từ items (có thể là product hoặc productId, có thể là object hoặc ID)
+  const productIds = items
+    .map((item) => {
+      let pid = item.productId || item.product;
+      // Nếu là object, lấy ID
+      if (pid && typeof pid === 'object') {
+        pid = pid.id || pid._id || pid.productId;
+      }
+      return pid ? parseInt(pid) : null;
+    })
+    .filter(pid => pid && !isNaN(pid));
+  
+  if (productIds.length === 0) return items;
+  
+  const products = await Product.findAll({
+    where: { id: { [Op.in]: productIds } },
+    attributes: ["id", "name", "code", "unit"],
+  });
+  
+  const productMap = {};
+  products.forEach((p) => {
+    productMap[p.id] = p;
+  });
+  
+  return items.map((item) => {
+    // Lấy productId gốc để giữ lại
+    let originalProductId = item.productId || item.product;
+    if (originalProductId && typeof originalProductId === 'object') {
+      originalProductId = originalProductId.id || originalProductId._id || originalProductId.productId;
+    }
+    originalProductId = originalProductId ? parseInt(originalProductId) : null;
+    
+    return {
+      ...item,
+      product: productMap[originalProductId] || null,
+      productId: originalProductId || item.productId || item.product, // Giữ lại productId gốc
+    };
+  });
+};
+
 const getAll = asyncHandler(async (req, res) => {
   const { page = 1, limit = 10, search, status, warehouse } = req.query;
-  const query = {};
-  if (search) query.code = { $regex: search, $options: "i" };
-  if (status) query.status = status;
-  if (warehouse) query.warehouse = warehouse;
+  const where = {};
+  
+  if (search) {
+    where.code = { [Op.like]: `%${search}%` };
+  }
+  if (status) where.status = status;
+  if (warehouse) where.warehouseId = warehouse;
 
-  const receipts = await GoodsReceipt.find(query)
-    .populate("warehouse", "name code")
-    .populate("supplier", "name code")
-    .populate("workshop", "name code address phone")
-    .populate("purchaseOrder", "code")
-    .populate("productionOrder", "code workshop")
-    .populate("items.product", "name code unit")
-    .limit(limit * 1)
-    .skip((page - 1) * limit)
-    .sort({ createdAt: -1 });
+  // Filter theo quyền: MANAGER và WAREHOUSE_KEEPER chỉ thấy phiếu của kho mình quản lý
+  if (req.user.role === USER_ROLES.MANAGER || req.user.role === USER_ROLES.WAREHOUSE_KEEPER) {
+    // Lấy warehouseId từ user (có thể là user.warehouseId hoặc từ warehouse object)
+    const userWarehouseId = req.user.warehouseId || 
+                           (req.user.warehouse?.id ?? req.user.warehouse?._id ?? req.user.warehouse);
+    
+    if (userWarehouseId) {
+      where.warehouseId = parseInt(userWarehouseId);
+    } else {
+      // Nếu user không có kho được gán, trả về danh sách rỗng
+      return successResponse(res, {
+        receipts: [],
+        totalPages: 0,
+        currentPage: parseInt(page),
+        total: 0,
+      });
+    }
+  }
+  // ADMIN và DIRECTOR thấy tất cả (không filter)
 
-  const total = await GoodsReceipt.countDocuments(query);
+  const offset = (page - 1) * limit;
+  const { count, rows: receipts } = await GoodsReceipt.findAndCountAll({
+    where,
+    include: [
+      {
+        model: Warehouse,
+        as: "warehouse",
+        attributes: ["name", "code"],
+      },
+      {
+        model: Supplier,
+        as: "supplier",
+        attributes: ["name", "code"],
+        required: false,
+      },
+      {
+        model: Workshop,
+        as: "workshop",
+        attributes: ["name", "code", "address", "phone"],
+        required: false,
+      },
+      {
+        model: PurchaseOrder,
+        as: "purchaseOrder",
+        attributes: ["code"],
+        required: false,
+      },
+      {
+        model: ProductionOrder,
+        as: "productionOrder",
+        attributes: ["code"],
+        required: false,
+      },
+      {
+        model: User,
+        as: "createdBy",
+        attributes: ["fullName", "username"],
+      },
+      {
+        model: User,
+        as: "confirmedBy",
+        attributes: ["fullName", "username"],
+        required: false,
+      },
+      {
+        model: User,
+        as: "keeper",
+        attributes: ["fullName", "username"],
+        required: false,
+      },
+    ],
+    limit: parseInt(limit),
+    offset: parseInt(offset),
+    order: [["createdAt", "DESC"]],
+  });
+
+  // Populate items.product cho từng receipt
+  const receiptsWithProducts = await Promise.all(
+    receipts.map(async (receipt) => {
+      const receiptData = receipt.toJSON();
+      receiptData.items = await populateItemsProduct(receiptData.items);
+
+      // Luôn tính lại tổng tiền từ items để hiển thị đúng (không phụ thuộc dữ liệu cũ)
+      let safeItems = [];
+      if (Array.isArray(receiptData.items)) {
+        safeItems = receiptData.items;
+      } else if (receiptData.items && typeof receiptData.items === 'string') {
+        try {
+          const parsed = JSON.parse(receiptData.items);
+          safeItems = Array.isArray(parsed) ? parsed : [];
+        } catch {
+          safeItems = [];
+        }
+      }
+      
+      receiptData.totalAmount = safeItems.reduce((sum, item) => {
+        const qty = parseFloat(item.quantity) || 0;
+        const price = parseFloat(item.price) || 0;
+        const amount = parseFloat(item.amount) || (qty * price) || 0;
+        return sum + amount;
+      }, 0);
+
+      return receiptData;
+    })
+  );
+
   return successResponse(res, {
-    receipts,
-    totalPages: Math.ceil(total / limit),
-    currentPage: page,
-    total,
+    receipts: receiptsWithProducts,
+    totalPages: Math.ceil(count / limit),
+    currentPage: parseInt(page),
+    total: count,
   });
 });
 
 const getById = asyncHandler(async (req, res) => {
-  const receipt = await GoodsReceipt.findById(req.params.id)
-    .populate("warehouse", "name code")
-    .populate("supplier", "name code")
-    .populate("workshop", "name code address phone")
-    .populate("purchaseOrder", "code")
-    .populate("productionOrder", "code workshop")
-    .populate("items.product", "name code unit");
+  const receipt = await GoodsReceipt.findByPk(req.params.id, {
+    include: [
+      {
+        model: Warehouse,
+        as: "warehouse",
+        attributes: ["name", "code"],
+      },
+      {
+        model: Supplier,
+        as: "supplier",
+        attributes: ["name", "code"],
+        required: false,
+      },
+      {
+        model: Workshop,
+        as: "workshop",
+        attributes: ["name", "code", "address", "phone"],
+        required: false,
+      },
+      {
+        model: PurchaseOrder,
+        as: "purchaseOrder",
+        attributes: ["code"],
+        required: false,
+      },
+      {
+        model: ProductionOrder,
+        as: "productionOrder",
+        attributes: ["code"],
+        required: false,
+      },
+      {
+        model: User,
+        as: "createdBy",
+        attributes: ["fullName", "username"],
+      },
+      {
+        model: User,
+        as: "confirmedBy",
+        attributes: ["fullName", "username"],
+        required: false,
+      },
+      {
+        model: User,
+        as: "keeper",
+        attributes: ["fullName", "username"],
+        required: false,
+      },
+    ],
+  });
+  
   if (!receipt) {
     return errorResponse(
       res,
@@ -55,16 +252,36 @@ const getById = asyncHandler(async (req, res) => {
       HTTP_STATUS.NOT_FOUND
     );
   }
-  return successResponse(res, receipt);
+  
+  const receiptData = receipt.toJSON();
+  receiptData.items = await populateItemsProduct(receiptData.items);
+  // Luôn tính lại tổng tiền từ items để hiển thị đúng
+  let safeItems = [];
+  if (Array.isArray(receiptData.items)) {
+    safeItems = receiptData.items;
+  } else if (receiptData.items && typeof receiptData.items === 'string') {
+    try {
+      const parsed = JSON.parse(receiptData.items);
+      safeItems = Array.isArray(parsed) ? parsed : [];
+    } catch {
+      safeItems = [];
+    }
+  }
+  
+  receiptData.totalAmount = safeItems.reduce((sum, item) => {
+    const qty = parseFloat(item.quantity) || 0;
+    const price = parseFloat(item.price) || 0;
+    const amount = parseFloat(item.amount) || (qty * price) || 0;
+    return sum + amount;
+  }, 0);
+  
+  return successResponse(res, receiptData);
 });
 
 const create = asyncHandler(async (req, res) => {
-  const { USER_ROLES, WAREHOUSE_TYPES } = require("../config/constant");
-  const Warehouse = require("../models/Warehouse");
-
   // Kiểm tra quyền tạo phiếu nhập theo loại kho
-  if (req.body.warehouse) {
-    const warehouse = await Warehouse.findById(req.body.warehouse);
+  if (req.body.warehouseId) {
+    const warehouse = await Warehouse.findByPk(req.body.warehouseId);
     if (!warehouse) {
       return errorResponse(res, "Không tìm thấy kho", HTTP_STATUS.NOT_FOUND);
     }
@@ -104,14 +321,14 @@ const create = asyncHandler(async (req, res) => {
 
   // Validation: Mỗi phiếu nhập chỉ thuộc một nhà cung cấp HOẶC một phân xưởng (không cả hai)
   if (req.body.sourceType === "SUPPLIER") {
-    if (!req.body.supplier) {
+    if (!req.body.supplierId) {
       return errorResponse(
         res,
         "Phiếu nhập từ nhà cung cấp phải có thông tin nhà cung cấp",
         HTTP_STATUS.BAD_REQUEST
       );
     }
-    if (req.body.workshop) {
+    if (req.body.workshopId) {
       return errorResponse(
         res,
         "Phiếu nhập không thể vừa có nhà cung cấp vừa có phân xưởng. Chỉ chọn một trong hai",
@@ -119,14 +336,14 @@ const create = asyncHandler(async (req, res) => {
       );
     }
   } else if (req.body.sourceType === "WORKSHOP") {
-    if (!req.body.workshop) {
+    if (!req.body.workshopId) {
       return errorResponse(
         res,
         "Phiếu nhập từ phân xưởng phải có thông tin phân xưởng",
         HTTP_STATUS.BAD_REQUEST
       );
     }
-    if (req.body.supplier) {
+    if (req.body.supplierId) {
       return errorResponse(
         res,
         "Phiếu nhập không thể vừa có nhà cung cấp vừa có phân xưởng. Chỉ chọn một trong hai",
@@ -134,16 +351,23 @@ const create = asyncHandler(async (req, res) => {
       );
     }
 
-    // Đối với kho thành phẩm nhập từ phân xưởng: yêu cầu có kiểm tra nhà máy
-    // (thủ tục nội bộ, theo thông báo phân xưởng, có kiểm tra nhà máy)
-    if (req.body.warehouse) {
-      const warehouseForValidation = await Warehouse.findById(
-        req.body.warehouse
+    // Đối với kho thành phẩm nhập từ phân xưởng: yêu cầu có lệnh sản xuất và kiểm tra nhà máy
+    if (req.body.warehouseId) {
+      const warehouseForValidation = await Warehouse.findByPk(
+        req.body.warehouseId
       );
       if (
         warehouseForValidation &&
         warehouseForValidation.type === WAREHOUSE_TYPES.THANH_PHAM
       ) {
+        // Yêu cầu phải có lệnh sản xuất khi nhập vào kho thành phẩm
+        if (!req.body.productionOrderId) {
+          return errorResponse(
+            res,
+            "Phiếu nhập kho thành phẩm phải có lệnh sản xuất",
+            HTTP_STATUS.BAD_REQUEST
+          );
+        }
         if (!req.body.factoryInspection) {
           return errorResponse(
             res,
@@ -165,28 +389,133 @@ const create = asyncHandler(async (req, res) => {
   // Chuẩn bị dữ liệu
   const receiptData = {
     ...req.body,
-    createdBy: req.user.id,
+    createdById: req.user.id,
     status: req.body.status || GOODS_RECEIPT_STATUS.DRAFT,
   };
 
-  // Xử lý các trường ObjectId rỗng
-  if (receiptData.purchaseOrder === "" || receiptData.purchaseOrder === null) {
-    delete receiptData.purchaseOrder;
-  }
-  if (receiptData.supplier === "" || receiptData.supplier === null) {
-    delete receiptData.supplier;
+  // Chuẩn hóa receiptDate thành Date object
+  if (receiptData.receiptDate) {
+    if (typeof receiptData.receiptDate === 'string') {
+      receiptData.receiptDate = new Date(receiptData.receiptDate);
+      if (isNaN(receiptData.receiptDate.getTime())) {
+        return errorResponse(
+          res,
+          "Ngày nhập không hợp lệ",
+          HTTP_STATUS.BAD_REQUEST,
+          [{ path: 'receiptDate', message: 'Ngày nhập không hợp lệ', value: req.body.receiptDate }]
+        );
+      }
+    }
   }
 
-  // Đảm bảo items có amount được tính
-  if (receiptData.items && receiptData.items.length > 0) {
-    receiptData.items = receiptData.items.map((item) => ({
-      ...item,
-      amount: item.amount || item.quantity * item.price,
-    }));
+  // Chuẩn hóa các ID thành INTEGER
+  if (receiptData.warehouseId !== undefined && receiptData.warehouseId !== null && receiptData.warehouseId !== "") {
+    receiptData.warehouseId = parseInt(receiptData.warehouseId);
+    if (isNaN(receiptData.warehouseId)) {
+      return errorResponse(
+        res, 
+        "ID kho không hợp lệ", 
+        HTTP_STATUS.BAD_REQUEST,
+        [{ path: 'warehouseId', message: 'ID kho không hợp lệ', value: req.body.warehouseId }]
+      );
+    }
+  } else {
+    return errorResponse(
+      res,
+      "Vui lòng chọn kho nhập",
+      HTTP_STATUS.BAD_REQUEST,
+      [{ path: 'warehouseId', message: 'Vui lòng chọn kho nhập', value: req.body.warehouseId }]
+    );
+  }
+  if (receiptData.supplierId) {
+    receiptData.supplierId = parseInt(receiptData.supplierId);
+    if (isNaN(receiptData.supplierId)) {
+      return errorResponse(res, "supplierId không hợp lệ", HTTP_STATUS.BAD_REQUEST);
+    }
+  }
+  if (receiptData.workshopId) {
+    receiptData.workshopId = parseInt(receiptData.workshopId);
+    if (isNaN(receiptData.workshopId)) {
+      return errorResponse(res, "workshopId không hợp lệ", HTTP_STATUS.BAD_REQUEST);
+    }
+  }
+  if (receiptData.purchaseOrderId) {
+    receiptData.purchaseOrderId = parseInt(receiptData.purchaseOrderId);
+    if (isNaN(receiptData.purchaseOrderId)) {
+      return errorResponse(res, "purchaseOrderId không hợp lệ", HTTP_STATUS.BAD_REQUEST);
+    }
+  }
+  if (receiptData.productionOrderId) {
+    receiptData.productionOrderId = parseInt(receiptData.productionOrderId);
+    if (isNaN(receiptData.productionOrderId)) {
+      return errorResponse(res, "productionOrderId không hợp lệ", HTTP_STATUS.BAD_REQUEST);
+    }
+  }
+
+  // Tự động tạo code nếu không có hoặc rỗng
+  if (!receiptData.code || (typeof receiptData.code === 'string' && receiptData.code.trim() === "")) {
+    try {
+      receiptData.code = await generateGoodsReceiptCode(GoodsReceipt);
+    } catch (codeError) {
+      console.error("Error generating code:", codeError);
+      return errorResponse(
+        res,
+        "Lỗi khi tạo mã phiếu nhập tự động: " + codeError.message,
+        HTTP_STATUS.INTERNAL_SERVER_ERROR
+      );
+    }
+  }
+
+  // Xử lý các trường rỗng
+  if (receiptData.purchaseOrderId === "" || receiptData.purchaseOrderId === null || receiptData.purchaseOrderId === undefined) {
+    receiptData.purchaseOrderId = null;
+  }
+  if (receiptData.supplierId === "" || receiptData.supplierId === null || receiptData.supplierId === undefined) {
+    receiptData.supplierId = null;
+  }
+  if (receiptData.productionOrderId === "" || receiptData.productionOrderId === null || receiptData.productionOrderId === undefined) {
+    receiptData.productionOrderId = null;
+  }
+
+  // Xử lý workshopId
+  if (receiptData.workshopId === "" || receiptData.workshopId === null || receiptData.workshopId === undefined) {
+    receiptData.workshopId = null;
+  }
+
+  // Đảm bảo items có amount được tính và product là ID (không phải object)
+  if (receiptData.items && Array.isArray(receiptData.items) && receiptData.items.length > 0) {
+    receiptData.items = receiptData.items.map((item) => {
+      // Lấy product ID từ item (có thể là object hoặc ID)
+      let productId = item.productId || 
+                     (item.product?.id || item.product?._id) || 
+                     (typeof item.product === 'number' ? item.product : null) ||
+                     (typeof item.product === 'string' ? item.product : null);
+      
+      // Chuẩn hóa productId thành INTEGER
+      if (productId) {
+        productId = parseInt(productId);
+        if (isNaN(productId)) {
+          throw new Error(`Product ID không hợp lệ: ${item.product}`);
+        }
+      }
+      
+      const quantity = parseFloat(item.quantity) || 0;
+      const price = parseFloat(item.price) || 0;
+      const amount = parseFloat(item.amount) || (quantity * price);
+      
+      return {
+        product: productId,
+        productId: productId,
+        quantity: quantity,
+        price: price,
+        amount: amount,
+        note: item.note || null,
+      };
+    });
     // Tính totalAmount nếu chưa có
     if (!receiptData.totalAmount) {
       receiptData.totalAmount = receiptData.items.reduce(
-        (sum, item) => sum + (item.amount || 0),
+        (sum, item) => sum + (parseFloat(item.amount) || 0),
         0
       );
     }
@@ -194,24 +523,143 @@ const create = asyncHandler(async (req, res) => {
     receiptData.totalAmount = 0;
   }
 
-  const receipt = await GoodsReceipt.create(receiptData);
+  // Log để debug
+  console.log("Creating receipt with data:", JSON.stringify(receiptData, null, 2));
+  console.log("Receipt data keys:", Object.keys(receiptData));
+  console.log("Items:", receiptData.items);
+  console.log("warehouseId:", receiptData.warehouseId, "Type:", typeof receiptData.warehouseId);
+  console.log("workshopId:", receiptData.workshopId, "Type:", typeof receiptData.workshopId);
+  console.log("productionOrderId:", receiptData.productionOrderId, "Type:", typeof receiptData.productionOrderId);
+
+  let receipt;
+  try {
+    // Kiểm tra code đã tồn tại chưa
+    if (receiptData.code) {
+      const existingReceipt = await GoodsReceipt.findOne({
+        where: { code: receiptData.code }
+      });
+      if (existingReceipt) {
+        return errorResponse(
+          res,
+          `Mã phiếu nhập đã tồn tại: ${receiptData.code}`,
+          HTTP_STATUS.BAD_REQUEST,
+          [{ path: 'code', message: `Mã ${receiptData.code} đã tồn tại`, value: receiptData.code }]
+        );
+      }
+    }
+    
+    receipt = await GoodsReceipt.create(receiptData);
+  } catch (createError) {
+    console.error("Error creating receipt:", createError);
+    console.error("Error name:", createError.name);
+    console.error("Error message:", createError.message);
+    console.error("Receipt data:", receiptData);
+    
+    // Xử lý lỗi validation từ Sequelize
+    if (createError.name === 'SequelizeValidationError') {
+      console.error("Validation errors:", createError.errors);
+      const validationErrors = createError.errors.map(err => ({
+        path: err.path,
+        message: err.message,
+        value: err.value,
+        type: err.type,
+      }));
+      const errorMessages = validationErrors.map(err => `${err.path}: ${err.message}`).join(', ');
+      console.error("Formatted validation errors:", validationErrors);
+      return errorResponse(
+        res,
+        `Dữ liệu không hợp lệ: ${errorMessages}`,
+        HTTP_STATUS.BAD_REQUEST,
+        validationErrors
+      );
+    }
+    
+    if (createError.name === 'SequelizeUniqueConstraintError') {
+      const uniqueErrors = createError.errors.map(err => ({
+        path: err.path,
+        message: err.message,
+        value: err.value,
+      }));
+      return errorResponse(
+        res,
+        `Mã phiếu nhập đã tồn tại: ${receiptData.code}`,
+        HTTP_STATUS.BAD_REQUEST,
+        uniqueErrors
+      );
+    }
+    
+    if (createError.name === 'SequelizeForeignKeyConstraintError') {
+      return errorResponse(
+        res,
+        `Lỗi tham chiếu: ${createError.message}`,
+        HTTP_STATUS.BAD_REQUEST,
+        [{ message: createError.message }]
+      );
+    }
+    
+    return errorResponse(
+      res,
+      `Lỗi khi tạo phiếu nhập: ${createError.message}`,
+      HTTP_STATUS.INTERNAL_SERVER_ERROR
+    );
+  }
 
   // CHỈ cập nhật tồn kho khi status = COMPLETED (thủ kho đã thực hiện nhập)
   // Không cập nhật tồn kho khi tạo mới, chỉ khi thủ kho hoàn thành
 
-  const populated = await GoodsReceipt.findById(receipt._id)
-    .populate("warehouse", "name code type")
-    .populate("supplier", "name code")
-    .populate("workshop", "name code address phone")
-    .populate("purchaseOrder", "code orderDate")
-    .populate("createdBy", "fullName username")
-    .populate("confirmedBy", "fullName username")
-    .populate("keeper", "fullName username");
-  return createdResponse(res, populated);
+  const populated = await GoodsReceipt.findByPk(receipt.id, {
+    include: [
+      {
+        model: Warehouse,
+        as: "warehouse",
+        attributes: ["name", "code", "type"],
+      },
+      {
+        model: Supplier,
+        as: "supplier",
+        attributes: ["name", "code"],
+        required: false,
+      },
+      {
+        model: Workshop,
+        as: "workshop",
+        attributes: ["name", "code", "address", "phone"],
+        required: false,
+      },
+      {
+        model: PurchaseOrder,
+        as: "purchaseOrder",
+        attributes: ["code", "orderDate"],
+        required: false,
+      },
+      {
+        model: User,
+        as: "createdBy",
+        attributes: ["fullName", "username"],
+      },
+      {
+        model: User,
+        as: "confirmedBy",
+        attributes: ["fullName", "username"],
+        required: false,
+      },
+      {
+        model: User,
+        as: "keeper",
+        attributes: ["fullName", "username"],
+        required: false,
+      },
+    ],
+  });
+  
+  const populatedData = populated.toJSON();
+  populatedData.items = await populateItemsProduct(populatedData.items);
+  
+  return createdResponse(res, populatedData);
 });
 
 const update = asyncHandler(async (req, res) => {
-  const oldReceipt = await GoodsReceipt.findById(req.params.id);
+  const oldReceipt = await GoodsReceipt.findByPk(req.params.id);
   if (!oldReceipt) {
     return errorResponse(
       res,
@@ -221,7 +669,6 @@ const update = asyncHandler(async (req, res) => {
   }
 
   // Chỉ Admin mới được chỉnh sửa khi đã hoàn thành
-  const { USER_ROLES } = require("../config/constant");
   if (
     oldReceipt.status === GOODS_RECEIPT_STATUS.COMPLETED &&
     req.user.role !== USER_ROLES.ADMIN
@@ -233,17 +680,64 @@ const update = asyncHandler(async (req, res) => {
     );
   }
 
-  const receipt = await GoodsReceipt.findByIdAndUpdate(
-    req.params.id,
-    req.body,
-    { new: true, runValidators: true }
-  )
-    .populate("warehouse", "name code type")
-    .populate("supplier", "name code")
-    .populate("purchaseOrder", "code orderDate")
-    .populate("createdBy", "fullName username")
-    .populate("confirmedBy", "fullName username")
-    .populate("keeper", "fullName username");
+  // Chuẩn bị dữ liệu update
+  const updateData = { ...req.body };
+
+  // Đảm bảo items có amount được tính
+  if (updateData.items && updateData.items.length > 0) {
+    updateData.items = updateData.items.map((item) => ({
+      ...item,
+      amount: item.amount || item.quantity * item.price,
+    }));
+    // Tính totalAmount nếu chưa có
+    if (!updateData.totalAmount) {
+      updateData.totalAmount = updateData.items.reduce(
+        (sum, item) => sum + (item.amount || 0),
+        0
+      );
+    }
+  }
+
+  await oldReceipt.update(updateData);
+
+  const receipt = await GoodsReceipt.findByPk(oldReceipt.id, {
+    include: [
+      {
+        model: Warehouse,
+        as: "warehouse",
+        attributes: ["name", "code", "type"],
+      },
+      {
+        model: Supplier,
+        as: "supplier",
+        attributes: ["name", "code"],
+        required: false,
+      },
+      {
+        model: PurchaseOrder,
+        as: "purchaseOrder",
+        attributes: ["code", "orderDate"],
+        required: false,
+      },
+      {
+        model: User,
+        as: "createdBy",
+        attributes: ["fullName", "username"],
+      },
+      {
+        model: User,
+        as: "confirmedBy",
+        attributes: ["fullName", "username"],
+        required: false,
+      },
+      {
+        model: User,
+        as: "keeper",
+        attributes: ["fullName", "username"],
+        required: false,
+      },
+    ],
+  });
 
   // CHỈ cập nhật tồn kho khi chuyển sang COMPLETED (thủ kho thực hiện)
   const wasCompleted = oldReceipt.status === GOODS_RECEIPT_STATUS.COMPLETED;
@@ -257,33 +751,80 @@ const update = asyncHandler(async (req, res) => {
     JSON.stringify(oldReceipt.items) !== JSON.stringify(receipt.items)
   ) {
     // Tìm và xóa các InventoryCard cũ liên quan đến phiếu này
-    await InventoryCard.deleteMany({
-      referenceType: "GoodsReceipt",
-      referenceId: receipt._id,
+    await InventoryCard.destroy({
+      where: {
+        referenceType: "GoodsReceipt",
+        referenceId: receipt.id,
+      },
     });
 
     // Điều chỉnh tồn kho: trừ lại số lượng cũ
     for (const oldItem of oldReceipt.items) {
-      await Product.findByIdAndUpdate(oldItem.product, {
-        $inc: { currentStock: -oldItem.quantity },
-      });
+      let oldProductId = oldItem.productId || oldItem.product;
+      
+      // Validate và chuẩn hóa productId
+      if (oldProductId) {
+        oldProductId = parseInt(oldProductId);
+        if (!isNaN(oldProductId)) {
+          const product = await Product.findByPk(oldProductId);
+          if (product) {
+            await product.update({
+              currentStock: parseFloat(product.currentStock) - parseFloat(oldItem.quantity),
+            });
+          }
+        }
+      }
     }
 
     // Thêm lại số lượng mới
     for (const item of receipt.items) {
+      // Lấy productId từ item (có thể là product hoặc productId)
+      let productId = item.productId || item.product;
+      
+      // Validate productId
+      if (!productId) {
+        console.error("Item missing productId:", item);
+        return errorResponse(
+          res,
+          `Sản phẩm trong phiếu nhập không có ID hợp lệ. Vui lòng kiểm tra lại.`,
+          HTTP_STATUS.BAD_REQUEST
+        );
+      }
+      
+      // Chuẩn hóa productId thành INTEGER
+      productId = parseInt(productId);
+      if (isNaN(productId)) {
+        console.error("Invalid productId:", item.productId || item.product);
+        return errorResponse(
+          res,
+          `ID sản phẩm không hợp lệ: ${item.productId || item.product}`,
+          HTTP_STATUS.BAD_REQUEST
+        );
+      }
+      
+      const warehouseId = receipt.warehouseId;
+      
+      if (!warehouseId) {
+        return errorResponse(
+          res,
+          "Phiếu nhập không có thông tin kho",
+          HTTP_STATUS.BAD_REQUEST
+        );
+      }
+      
       const currentBalance = await InventoryCard.getCurrentBalance(
-        item.product,
-        receipt.warehouse
+        productId,
+        warehouseId
       );
-      const newBalance = currentBalance + item.quantity;
+      const newBalance = currentBalance + parseFloat(item.quantity);
 
       await InventoryCard.create({
-        product: item.product,
-        warehouse: receipt.warehouse,
+        productId,
+        warehouseId,
         transactionDate: receipt.receiptDate,
         transactionType: TRANSACTION_TYPES.RECEIPT,
         referenceType: "GoodsReceipt",
-        referenceId: receipt._id,
+        referenceId: receipt.id,
         referenceCode: receipt.code,
         quantityIn: item.quantity,
         quantityOut: 0,
@@ -292,29 +833,66 @@ const update = asyncHandler(async (req, res) => {
         note: `Nhập kho từ ${
           receipt.sourceType === "SUPPLIER" ? "nhà cung cấp" : "phân xưởng"
         } (Điều chỉnh bởi Admin)`,
-        createdBy: req.user.id,
+        createdById: req.user.id,
       });
 
-      await Product.findByIdAndUpdate(item.product, {
-        $inc: { currentStock: item.quantity },
-      });
+      const product = await Product.findByPk(productId);
+      if (product) {
+        await product.update({
+          currentStock: parseFloat(product.currentStock) + parseFloat(item.quantity),
+        });
+      }
     }
   } else if (!wasCompleted && isNowCompleted) {
     // Thủ kho thực hiện nhập - cập nhật tồn kho
     for (const item of receipt.items) {
+      // Lấy productId từ item (có thể là product hoặc productId)
+      let productId = item.productId || item.product;
+      
+      // Validate productId
+      if (!productId) {
+        console.error("Item missing productId:", item);
+        return errorResponse(
+          res,
+          `Sản phẩm trong phiếu nhập không có ID hợp lệ. Vui lòng kiểm tra lại.`,
+          HTTP_STATUS.BAD_REQUEST
+        );
+      }
+      
+      // Chuẩn hóa productId thành INTEGER
+      productId = parseInt(productId);
+      if (isNaN(productId)) {
+        console.error("Invalid productId:", item.productId || item.product);
+        return errorResponse(
+          res,
+          `ID sản phẩm không hợp lệ: ${item.productId || item.product}`,
+          HTTP_STATUS.BAD_REQUEST
+        );
+      }
+      
+      const warehouseId = receipt.warehouseId;
+      
+      if (!warehouseId) {
+        return errorResponse(
+          res,
+          "Phiếu nhập không có thông tin kho",
+          HTTP_STATUS.BAD_REQUEST
+        );
+      }
+      
       const currentBalance = await InventoryCard.getCurrentBalance(
-        item.product,
-        receipt.warehouse
+        productId,
+        warehouseId
       );
-      const newBalance = currentBalance + item.quantity;
+      const newBalance = currentBalance + parseFloat(item.quantity);
 
       await InventoryCard.create({
-        product: item.product,
-        warehouse: receipt.warehouse,
+        productId,
+        warehouseId,
         transactionDate: receipt.receiptDate,
         transactionType: TRANSACTION_TYPES.RECEIPT,
         referenceType: "GoodsReceipt",
-        referenceId: receipt._id,
+        referenceId: receipt.id,
         referenceCode: receipt.code,
         quantityIn: item.quantity,
         quantityOut: 0,
@@ -323,28 +901,32 @@ const update = asyncHandler(async (req, res) => {
         note: `Nhập kho từ ${
           receipt.sourceType === "SUPPLIER" ? "nhà cung cấp" : "phân xưởng"
         }`,
-        createdBy: req.user.id,
+        createdById: req.user.id,
       });
 
-      await Product.findByIdAndUpdate(item.product, {
-        $inc: { currentStock: item.quantity },
-      });
+      const product = await Product.findByPk(productId);
+      if (product) {
+        await product.update({
+          currentStock: parseFloat(product.currentStock) + parseFloat(item.quantity),
+        });
+      }
     }
 
     // Cập nhật keeper nếu chưa có
-    if (!receipt.keeper) {
-      receipt.keeper = req.user.id;
-      await receipt.save();
+    if (!receipt.keeperId) {
+      await receipt.update({ keeperId: req.user.id });
     }
   }
 
-  return successResponse(res, receipt);
+  const receiptData = receipt.toJSON();
+  receiptData.items = await populateItemsProduct(receiptData.items);
+
+  return successResponse(res, receiptData);
 });
 
 // Xác nhận phiếu nhập (Manager xác nhận, chuyển sang CONFIRMED)
 const confirm = asyncHandler(async (req, res) => {
-  const { USER_ROLES } = require("../config/constant");
-  const receipt = await GoodsReceipt.findById(req.params.id);
+  const receipt = await GoodsReceipt.findByPk(req.params.id);
   if (!receipt) {
     return errorResponse(
       res,
@@ -373,27 +955,66 @@ const confirm = asyncHandler(async (req, res) => {
     );
   }
 
-  receipt.status = GOODS_RECEIPT_STATUS.CONFIRMED;
-  receipt.confirmedBy = req.user.id;
-  receipt.confirmedDate = new Date();
-  await receipt.save();
+  await receipt.update({
+    status: GOODS_RECEIPT_STATUS.CONFIRMED,
+    confirmedById: req.user.id,
+    confirmedDate: new Date(),
+  });
 
-  const populated = await GoodsReceipt.findById(receipt._id)
-    .populate("warehouse", "name code type")
-    .populate("supplier", "name code")
-    .populate("workshop", "name code address phone")
-    .populate("purchaseOrder", "code orderDate")
-    .populate("createdBy", "fullName username")
-    .populate("confirmedBy", "fullName username")
-    .populate("keeper", "fullName username");
+  const populated = await GoodsReceipt.findByPk(receipt.id, {
+    include: [
+      {
+        model: Warehouse,
+        as: "warehouse",
+        attributes: ["name", "code", "type"],
+      },
+      {
+        model: Supplier,
+        as: "supplier",
+        attributes: ["name", "code"],
+        required: false,
+      },
+      {
+        model: Workshop,
+        as: "workshop",
+        attributes: ["name", "code", "address", "phone"],
+        required: false,
+      },
+      {
+        model: PurchaseOrder,
+        as: "purchaseOrder",
+        attributes: ["code", "orderDate"],
+        required: false,
+      },
+      {
+        model: User,
+        as: "createdBy",
+        attributes: ["fullName", "username"],
+      },
+      {
+        model: User,
+        as: "confirmedBy",
+        attributes: ["fullName", "username"],
+        required: false,
+      },
+      {
+        model: User,
+        as: "keeper",
+        attributes: ["fullName", "username"],
+        required: false,
+      },
+    ],
+  });
+  
+  const populatedData = populated.toJSON();
+  populatedData.items = await populateItemsProduct(populatedData.items);
 
-  return successResponse(res, populated, "Xác nhận phiếu nhập thành công");
+  return successResponse(res, populatedData, "Xác nhận phiếu nhập thành công");
 });
 
 // Hoàn thành phiếu nhập (Keeper thực hiện nhập kho)
 const complete = asyncHandler(async (req, res) => {
-  const { USER_ROLES } = require("../config/constant");
-  const receipt = await GoodsReceipt.findById(req.params.id);
+  const receipt = await GoodsReceipt.findByPk(req.params.id);
   if (!receipt) {
     return errorResponse(
       res,
@@ -422,11 +1043,10 @@ const complete = asyncHandler(async (req, res) => {
   }
 
   // Kiểm tra thủ kho có phải là thủ kho của kho này không
-  const Warehouse = require("../models/Warehouse");
-  const warehouse = await Warehouse.findById(receipt.warehouse);
-  if (warehouse && warehouse.keeper) {
+  const warehouse = await Warehouse.findByPk(receipt.warehouseId);
+  if (warehouse && warehouse.keeperId) {
     if (
-      warehouse.keeper.toString() !== req.user.id.toString() &&
+      warehouse.keeperId !== req.user.id &&
       req.user.role !== USER_ROLES.ADMIN
     ) {
       return errorResponse(
@@ -437,21 +1057,79 @@ const complete = asyncHandler(async (req, res) => {
     }
   }
 
-  // Cập nhật tồn kho
-  for (const item of receipt.items) {
-    const currentBalance = await InventoryCard.getCurrentBalance(
-      item.product,
-      receipt.warehouse
+  // Log để debug
+  console.log("Receipt items:", JSON.stringify(receipt.items, null, 2));
+  console.log("Receipt items type:", typeof receipt.items, Array.isArray(receipt.items));
+  
+  // Đảm bảo items là array
+  const items = Array.isArray(receipt.items) ? receipt.items : (typeof receipt.items === 'string' ? JSON.parse(receipt.items) : []);
+  
+  if (!items || items.length === 0) {
+    return errorResponse(
+      res,
+      "Phiếu nhập không có sản phẩm nào",
+      HTTP_STATUS.BAD_REQUEST
     );
-    const newBalance = currentBalance + item.quantity;
+  }
+
+  // Cập nhật tồn kho
+  for (const item of items) {
+    console.log("Processing item:", JSON.stringify(item, null, 2));
+    
+    // Lấy productId từ item (có thể là product hoặc productId, có thể là object hoặc ID)
+    let productId = item.productId || item.product;
+    
+    // Nếu product là object, lấy ID từ object
+    if (productId && typeof productId === 'object') {
+      productId = productId.id || productId._id || productId.productId;
+    }
+    
+    // Validate productId
+    if (!productId) {
+      console.error("Item missing productId:", JSON.stringify(item, null, 2));
+      return errorResponse(
+        res,
+        `Sản phẩm trong phiếu nhập không có ID hợp lệ. Vui lòng kiểm tra lại. Item: ${JSON.stringify(item)}`,
+        HTTP_STATUS.BAD_REQUEST
+      );
+    }
+    
+    // Chuẩn hóa productId thành INTEGER
+    productId = parseInt(productId);
+    if (isNaN(productId) || productId <= 0) {
+      console.error("Invalid productId:", item.productId || item.product, "Parsed:", productId);
+      return errorResponse(
+        res,
+        `ID sản phẩm không hợp lệ: ${item.productId || item.product}`,
+        HTTP_STATUS.BAD_REQUEST
+      );
+    }
+    
+    console.log("Valid productId:", productId);
+    
+    const warehouseId = receipt.warehouseId;
+    
+    if (!warehouseId) {
+      return errorResponse(
+        res,
+        "Phiếu nhập không có thông tin kho",
+        HTTP_STATUS.BAD_REQUEST
+      );
+    }
+    
+    const currentBalance = await InventoryCard.getCurrentBalance(
+      productId,
+      warehouseId
+    );
+    const newBalance = currentBalance + parseFloat(item.quantity);
 
     await InventoryCard.create({
-      product: item.product,
-      warehouse: receipt.warehouse,
+      productId,
+      warehouseId,
       transactionDate: receipt.receiptDate,
       transactionType: TRANSACTION_TYPES.RECEIPT,
       referenceType: "GoodsReceipt",
-      referenceId: receipt._id,
+      referenceId: receipt.id,
       referenceCode: receipt.code,
       quantityIn: item.quantity,
       quantityOut: 0,
@@ -460,32 +1138,75 @@ const complete = asyncHandler(async (req, res) => {
       note: `Nhập kho từ ${
         receipt.sourceType === "SUPPLIER" ? "nhà cung cấp" : "phân xưởng"
       }`,
-      createdBy: req.user.id,
+      createdById: req.user.id,
     });
 
-    await Product.findByIdAndUpdate(item.product, {
-      $inc: { currentStock: item.quantity },
-    });
+    const product = await Product.findByPk(productId);
+    if (product) {
+      await product.update({
+        currentStock: parseFloat(product.currentStock) + parseFloat(item.quantity),
+      });
+    }
   }
 
-  receipt.status = GOODS_RECEIPT_STATUS.COMPLETED;
-  receipt.keeper = req.user.id;
-  await receipt.save();
+  await receipt.update({
+    status: GOODS_RECEIPT_STATUS.COMPLETED,
+    keeperId: req.user.id,
+  });
 
-  const populated = await GoodsReceipt.findById(receipt._id)
-    .populate("warehouse", "name code type")
-    .populate("supplier", "name code")
-    .populate("workshop", "name code address phone")
-    .populate("purchaseOrder", "code orderDate")
-    .populate("createdBy", "fullName username")
-    .populate("confirmedBy", "fullName username")
-    .populate("keeper", "fullName username");
+  const populated = await GoodsReceipt.findByPk(receipt.id, {
+    include: [
+      {
+        model: Warehouse,
+        as: "warehouse",
+        attributes: ["name", "code", "type"],
+      },
+      {
+        model: Supplier,
+        as: "supplier",
+        attributes: ["name", "code"],
+        required: false,
+      },
+      {
+        model: Workshop,
+        as: "workshop",
+        attributes: ["name", "code", "address", "phone"],
+        required: false,
+      },
+      {
+        model: PurchaseOrder,
+        as: "purchaseOrder",
+        attributes: ["code", "orderDate"],
+        required: false,
+      },
+      {
+        model: User,
+        as: "createdBy",
+        attributes: ["fullName", "username"],
+      },
+      {
+        model: User,
+        as: "confirmedBy",
+        attributes: ["fullName", "username"],
+        required: false,
+      },
+      {
+        model: User,
+        as: "keeper",
+        attributes: ["fullName", "username"],
+        required: false,
+      },
+    ],
+  });
+  
+  const populatedData = populated.toJSON();
+  populatedData.items = await populateItemsProduct(populatedData.items);
 
-  return successResponse(res, populated, "Hoàn thành phiếu nhập thành công");
+  return successResponse(res, populatedData, "Hoàn thành phiếu nhập thành công");
 });
 
 const deleteReceipt = asyncHandler(async (req, res) => {
-  const receipt = await GoodsReceipt.findById(req.params.id);
+  const receipt = await GoodsReceipt.findByPk(req.params.id);
   if (!receipt) {
     return errorResponse(
       res,
@@ -497,20 +1218,56 @@ const deleteReceipt = asyncHandler(async (req, res) => {
   // Nếu phiếu đã hoàn thành (COMPLETED), cần trả tồn kho về
   if (receipt.status === GOODS_RECEIPT_STATUS.COMPLETED) {
     // Xóa các InventoryCard liên quan
-    await InventoryCard.deleteMany({
-      referenceType: "GoodsReceipt",
-      referenceId: receipt._id,
+    await InventoryCard.destroy({
+      where: {
+        referenceType: "GoodsReceipt",
+        referenceId: receipt.id,
+      },
     });
 
+    // Parse items - có thể là array hoặc JSON string
+    let items = [];
+    if (Array.isArray(receipt.items)) {
+      items = receipt.items;
+    } else if (receipt.items && typeof receipt.items === 'string') {
+      try {
+        const parsed = JSON.parse(receipt.items);
+        items = Array.isArray(parsed) ? parsed : [];
+      } catch {
+        items = [];
+      }
+    }
+
     // Trả tồn kho về: giảm số lượng đã tăng khi nhập
-    for (const item of receipt.items) {
-      await Product.findByIdAndUpdate(item.product, {
-        $inc: { currentStock: -item.quantity },
-      });
+    for (const item of items) {
+      // Lấy productId từ nhiều nguồn có thể
+      let productId = item.productId || item.product;
+      
+      // Nếu productId là object, lấy ID từ object
+      if (productId && typeof productId === 'object') {
+        productId = productId.id || productId._id || productId.productId;
+      }
+      
+      // Validate và chuẩn hóa productId thành integer
+      if (productId) {
+        const parsedId = parseInt(productId);
+        if (!isNaN(parsedId)) {
+          const product = await Product.findByPk(parsedId);
+          if (product) {
+            const quantity = parseFloat(item.quantity) || 0;
+            const currentStock = parseFloat(product.currentStock) || 0;
+            const newStock = Math.max(0, currentStock - quantity); // Đảm bảo không âm
+            
+            await product.update({
+              currentStock: newStock,
+            });
+          }
+        }
+      }
     }
   }
 
-  await receipt.deleteOne();
+  await receipt.destroy();
   return successResponse(res, null, "Xóa phiếu nhập thành công");
 });
 

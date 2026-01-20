@@ -1,51 +1,63 @@
-const mongoose = require("mongoose");
+const { DataTypes } = require("sequelize");
+const { sequelize } = require("../config/database");
 
-const categorySchema = new mongoose.Schema(
+const Category = sequelize.define(
+  "Category",
   {
+    id: {
+      type: DataTypes.INTEGER,
+      primaryKey: true,
+      autoIncrement: true,
+    },
     code: {
-      type: String,
-      required: [true, "Vui lòng nhập mã danh mục"],
+      type: DataTypes.STRING,
+      allowNull: false,
       unique: true,
-      trim: true,
-      uppercase: true,
+      validate: {
+        notEmpty: true,
+      },
+      set(value) {
+        this.setDataValue("code", value?.trim().toUpperCase());
+      },
     },
     name: {
-      type: String,
-      required: [true, "Vui lòng nhập tên danh mục"],
-      trim: true,
+      type: DataTypes.STRING,
+      allowNull: false,
+      validate: {
+        notEmpty: true,
+      },
+      set(value) {
+        this.setDataValue("name", value?.trim());
+      },
     },
     description: {
-      type: String,
-      trim: true,
+      type: DataTypes.TEXT,
+      allowNull: true,
     },
-    parent: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "Category",
-      default: null,
+    parentId: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      references: {
+        model: "Categories",
+        key: "id",
+      },
     },
     level: {
-      type: Number,
-      default: 0,
+      type: DataTypes.INTEGER,
+      defaultValue: 0,
     },
     isActive: {
-      type: Boolean,
-      default: true,
+      type: DataTypes.BOOLEAN,
+      defaultValue: true,
     },
   },
   {
-    timestamps: true,
+    tableName: "Categories",
+    indexes: [
+      { fields: ["parentId"] },
+      { fields: ["code"], unique: true },
+    ],
   }
 );
 
-// Index
-// code đã có unique: true nên không cần index riêng
-categorySchema.index({ parent: 1 });
-
-// Virtual để lấy danh mục con
-categorySchema.virtual("children", {
-  ref: "Category",
-  localField: "_id",
-  foreignField: "parent",
-});
-
-module.exports = mongoose.model("Category", categorySchema);
+module.exports = Category;

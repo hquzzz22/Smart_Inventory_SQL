@@ -1,118 +1,160 @@
-const mongoose = require("mongoose");
+const { DataTypes } = require("sequelize");
+const { sequelize } = require("../config/database");
 const { TRANSACTION_TYPES } = require("../config/constant");
+const { Op } = require("sequelize");
 
-const inventoryCardSchema = new mongoose.Schema(
+const InventoryCard = sequelize.define(
+  "InventoryCard",
   {
-    product: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "Product",
-      required: true,
+    id: {
+      type: DataTypes.INTEGER,
+      primaryKey: true,
+      autoIncrement: true,
     },
-    warehouse: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "Warehouse",
-      required: true,
+    productId: {
+      type: DataTypes.INTEGER,
+      allowNull: false,
+      references: {
+        model: "Products",
+        key: "id",
+      },
+    },
+    warehouseId: {
+      type: DataTypes.INTEGER,
+      allowNull: false,
+      references: {
+        model: "Warehouses",
+        key: "id",
+      },
     },
     transactionDate: {
-      type: Date,
-      default: Date.now,
-      required: true,
+      type: DataTypes.DATE,
+      allowNull: false,
+      defaultValue: DataTypes.NOW,
     },
     transactionType: {
-      type: String,
-      enum: Object.values(TRANSACTION_TYPES),
-      required: true,
+      type: DataTypes.ENUM(...Object.values(TRANSACTION_TYPES)),
+      allowNull: false,
     },
-    // Tham chiếu đến phiếu nhập hoặc phiếu xuất
     referenceType: {
-      type: String,
-      enum: ["GoodsReceipt", "GoodsIssue", "StockTaking", "Transfer"],
+      type: DataTypes.ENUM("GoodsReceipt", "GoodsIssue", "StockTaking", "Transfer"),
+      allowNull: true,
     },
     referenceId: {
-      type: mongoose.Schema.Types.ObjectId,
-      refPath: "referenceType",
+      type: DataTypes.INTEGER,
+      allowNull: true,
     },
     referenceCode: {
-      type: String,
-      trim: true,
+      type: DataTypes.STRING,
+      allowNull: true,
     },
     quantityIn: {
-      type: Number,
-      default: 0,
-      min: 0,
+      type: DataTypes.DECIMAL(15, 2),
+      defaultValue: 0,
+      validate: {
+        min: 0,
+      },
     },
     quantityOut: {
-      type: Number,
-      default: 0,
-      min: 0,
+      type: DataTypes.DECIMAL(15, 2),
+      defaultValue: 0,
+      validate: {
+        min: 0,
+      },
     },
     balance: {
-      type: Number,
-      required: true,
-      min: 0,
+      type: DataTypes.DECIMAL(15, 2),
+      allowNull: false,
+      validate: {
+        min: 0,
+      },
     },
     price: {
-      type: Number,
-      default: 0,
-      min: 0,
+      type: DataTypes.DECIMAL(15, 2),
+      defaultValue: 0,
+      validate: {
+        min: 0,
+      },
     },
     note: {
-      type: String,
-      trim: true,
+      type: DataTypes.TEXT,
+      allowNull: true,
     },
-    createdBy: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "User",
-      required: true,
+    createdById: {
+      type: DataTypes.INTEGER,
+      allowNull: false,
+      references: {
+        model: "Users",
+        key: "id",
+      },
     },
   },
   {
-    timestamps: true,
+    tableName: "InventoryCards",
+    indexes: [
+      { fields: ["productId", "warehouseId", "transactionDate"] },
+      { fields: ["transactionDate"] },
+      { fields: ["referenceType", "referenceId"] },
+    ],
   }
 );
 
-// Index để tối ưu truy vấn
-// Composite index đầu tiên đã bao gồm product + warehouse, nên không cần index riêng cho product + warehouse
-inventoryCardSchema.index({ product: 1, warehouse: 1, transactionDate: -1 });
-inventoryCardSchema.index({ transactionDate: -1 });
-inventoryCardSchema.index({ referenceType: 1, referenceId: 1 });
-
 // Static method để lấy số dư tồn kho hiện tại
-inventoryCardSchema.statics.getCurrentBalance = async function (
-  productId,
-  warehouseId
-) {
+InventoryCard.getCurrentBalance = async function (productId, warehouseId) {
   const lastTransaction = await this.findOne({
-    product: productId,
-    warehouse: warehouseId,
-  }).sort({ transactionDate: -1, createdAt: -1 });
+    where: {
+      productId,
+      warehouseId,
+    },
+    order: [["transactionDate", "DESC"], ["createdAt", "DESC"]],
+  });
 
-  return lastTransaction ? lastTransaction.balance : 0;
+  return lastTransaction ? parseFloat(lastTransaction.balance) : 0;
 };
 
 // Static method để lấy lịch sử giao dịch theo kỳ
-inventoryCardSchema.statics.getTransactionHistory = async function (
+InventoryCard.getTransactionHistory = async function (
   productId,
   warehouseId,
   startDate,
   endDate
 ) {
-  const query = {
-    product: productId,
-    warehouse: warehouseId,
+  const where = {
+    productId,
+    warehouseId,
   };
 
   if (startDate || endDate) {
-    query.transactionDate = {};
-    if (startDate) query.transactionDate.$gte = new Date(startDate);
-    if (endDate) query.transactionDate.$lte = new Date(endDate);
+    where.transactionDate = {};
+    if (startDate) where.transactionDate[Op.gte] = new Date(startDate);
+    if (endDate) where.transactionDate[Op.lte] = new Date(endDate);
   }
 
-  return await this.find(query)
-    .sort({ transactionDate: 1, createdAt: 1 })
-    .populate("product", "code name unit")
-    .populate("warehouse", "code name")
-    .populate("createdBy", "fullName");
+  const Product = require("./Product");
+  const Warehouse = require("./Warehouse");
+  const User = require("./User");
+
+  return await this.findAll({
+    where,
+    order: [["transactionDate", "ASC"], ["createdAt", "ASC"]],
+    include: [
+      {
+        model: Product,
+        as: "product",
+        attributes: ["code", "name", "unit"],
+      },
+      {
+        model: Warehouse,
+        as: "warehouse",
+        attributes: ["code", "name"],
+      },
+      {
+        model: User,
+        as: "createdBy",
+        attributes: ["fullName"],
+      },
+    ],
+  });
 };
 
-module.exports = mongoose.model("InventoryCard", inventoryCardSchema);
+module.exports = InventoryCard;

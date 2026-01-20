@@ -1,148 +1,158 @@
-const mongoose = require("mongoose");
+const { DataTypes } = require("sequelize");
+const { sequelize } = require("../config/database");
 const { PRODUCTION_ORDER_STATUS } = require("../config/constant");
 
-const productionOrderSchema = new mongoose.Schema(
+const ProductionOrder = sequelize.define(
+  "ProductionOrder",
   {
+    id: {
+      type: DataTypes.INTEGER,
+      primaryKey: true,
+      autoIncrement: true,
+    },
     code: {
-      type: String,
-      required: [true, "Vui lòng nhập số lệnh sản xuất"],
+      type: DataTypes.STRING,
+      allowNull: false,
       unique: true,
-      trim: true,
-      uppercase: true,
+      validate: {
+        notEmpty: true,
+      },
+      set(value) {
+        this.setDataValue("code", value?.trim().toUpperCase());
+      },
     },
-    // Kho nguyên liệu/nhiên liệu/phụ tùng (kho sẽ xuất nguyên liệu để phục vụ sản xuất các thành phẩm)
-    // Không bắt buộc vì có thể xuất từ nhiều kho khác nhau
-    warehouse: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "Warehouse",
-      required: false, // Không bắt buộc vì có thể xuất từ nhiều kho
+    warehouseId: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      references: {
+        model: "Warehouses",
+        key: "id",
+      },
     },
-    // Phân xưởng/đơn vị sản xuất nhận hàng
-    workshop: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "Workshop",
-      required: [true, "Vui lòng chọn phân xưởng/đơn vị sản xuất"],
+    workshopId: {
+      type: DataTypes.INTEGER,
+      allowNull: false,
+      references: {
+        model: "Workshops",
+        key: "id",
+      },
     },
-    // Người nhận tại phân xưởng
     receiver: {
-      type: String,
-      required: [true, "Vui lòng nhập họ tên người nhận"],
-      trim: true,
+      type: DataTypes.STRING,
+      allowNull: false,
+      validate: {
+        notEmpty: true,
+      },
+      set(value) {
+        this.setDataValue("receiver", value?.trim());
+      },
     },
     receiverPhone: {
-      type: String,
-      trim: true,
+      type: DataTypes.STRING,
+      allowNull: true,
     },
     orderDate: {
-      type: Date,
-      default: Date.now,
-      required: true,
+      type: DataTypes.DATE,
+      allowNull: false,
+      defaultValue: DataTypes.NOW,
     },
     expectedDate: {
-      type: Date,
-      required: [true, "Vui lòng nhập ngày dự kiến xuất hàng"],
+      type: DataTypes.DATE,
+      allowNull: false,
     },
-    // Danh sách thành phẩm sẽ được sản xuất (để nhập vào kho thành phẩm)
-    finishedProducts: [
-      {
-        product: {
-          type: mongoose.Schema.Types.ObjectId,
-          ref: "Product",
-          required: true,
-        },
-        quantity: {
-          type: Number,
-          required: true,
-          min: [1, "Số lượng phải lớn hơn 0"],
-        },
-        price: {
-          type: Number,
-          required: true,
-          min: [0, "Đơn giá phải lớn hơn hoặc bằng 0"],
-        },
-        amount: {
-          type: Number,
-          required: true,
-        },
-        note: String,
-      },
-    ],
+    finishedProducts: {
+      type: DataTypes.JSON,
+      allowNull: false,
+      defaultValue: [],
+    },
     totalAmount: {
-      type: Number,
-      required: true,
-      min: 0,
+      type: DataTypes.DECIMAL(15, 2),
+      allowNull: false,
+      validate: {
+        min: 0,
+      },
     },
     status: {
-      type: String,
-      enum: Object.values(PRODUCTION_ORDER_STATUS),
-      default: PRODUCTION_ORDER_STATUS.DRAFT,
+      type: DataTypes.ENUM(...Object.values(PRODUCTION_ORDER_STATUS)),
+      allowNull: false,
+      defaultValue: PRODUCTION_ORDER_STATUS.DRAFT,
     },
-    // Người tạo lệnh (thường là SUPPLY hoặc MANAGER)
-    createdBy: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "User",
-      required: true,
+    createdById: {
+      type: DataTypes.INTEGER,
+      allowNull: false,
+      references: {
+        model: "Users",
+        key: "id",
+      },
     },
-    // Người duyệt (ban giám đốc - DIRECTOR)
-    approvedBy: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "User",
+    approvedById: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      references: {
+        model: "Users",
+        key: "id",
+      },
     },
     approvedDate: {
-      type: Date,
+      type: DataTypes.DATE,
+      allowNull: true,
     },
-    // Xác nhận cho nhập kho thành phẩm
     confirmedForFinishedProductInput: {
-      type: Boolean,
-      default: false,
+      type: DataTypes.BOOLEAN,
+      defaultValue: false,
     },
-    // Người xác nhận cho nhập kho thành phẩm
-    confirmedBy: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "User",
+    confirmedById: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      references: {
+        model: "Users",
+        key: "id",
+      },
     },
-    // Ngày xác nhận cho nhập kho thành phẩm
     confirmedDate: {
-      type: Date,
+      type: DataTypes.DATE,
+      allowNull: true,
     },
     note: {
-      type: String,
-      trim: true,
+      type: DataTypes.TEXT,
+      allowNull: true,
     },
-    attachments: [
-      {
-        fileName: String,
-        fileUrl: String,
-        uploadDate: Date,
-      },
-    ],
+    attachments: {
+      type: DataTypes.JSON,
+      allowNull: true,
+      defaultValue: [],
+    },
   },
   {
-    timestamps: true,
+    tableName: "ProductionOrders",
+    indexes: [
+      { fields: ["warehouseId"] },
+      { fields: ["status"] },
+      { fields: ["orderDate"] },
+      { fields: ["workshopId"] },
+      { fields: ["workshopId", "status"] },
+      { fields: ["code"], unique: true },
+    ],
+    hooks: {
+      beforeSave: async (order) => {
+        // Tính tổng tiền từ danh sách thành phẩm
+        if (
+          order.finishedProducts &&
+          Array.isArray(order.finishedProducts) &&
+          order.finishedProducts.length > 0
+        ) {
+          order.totalAmount = order.finishedProducts.reduce((total, item) => {
+            if (!item.amount && item.quantity && item.price) {
+              item.amount = item.quantity * item.price;
+            }
+            return total + (parseFloat(item.amount) || 0);
+          }, 0);
+        } else {
+          order.totalAmount = 0;
+        }
+      },
+    },
   }
 );
 
-// Index
-productionOrderSchema.index({ warehouse: 1 });
-productionOrderSchema.index({ status: 1 });
-productionOrderSchema.index({ orderDate: -1 });
-productionOrderSchema.index({ workshop: 1 });
-productionOrderSchema.index({ workshop: 1, status: 1 });
-
-// Xử lý dữ liệu trước khi save
-productionOrderSchema.pre("save", async function () {
-  // Tính tổng tiền từ danh sách thành phẩm
-  if (this.finishedProducts && this.finishedProducts.length > 0) {
-    this.totalAmount = this.finishedProducts.reduce((total, item) => {
-      // Đảm bảo amount được tính nếu chưa có
-      if (!item.amount && item.quantity && item.price) {
-        item.amount = item.quantity * item.price;
-      }
-      return total + (item.amount || 0);
-    }, 0);
-  } else {
-    this.totalAmount = 0;
-  }
-});
-
-module.exports = mongoose.model("ProductionOrder", productionOrderSchema);
+module.exports = ProductionOrder;

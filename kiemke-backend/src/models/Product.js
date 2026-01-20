@@ -1,128 +1,152 @@
-const mongoose = require("mongoose");
+const { DataTypes } = require("sequelize");
+const { sequelize } = require("../config/database");
 const { UNITS } = require("../config/constant");
 
-const productSchema = new mongoose.Schema(
+const Product = sequelize.define(
+  "Product",
   {
+    id: {
+      type: DataTypes.INTEGER,
+      primaryKey: true,
+      autoIncrement: true,
+    },
     code: {
-      type: String,
-      required: [true, "Vui lòng nhập mã hàng hóa"],
+      type: DataTypes.STRING,
+      allowNull: false,
       unique: true,
-      trim: true,
-      uppercase: true,
+      validate: {
+        notEmpty: true,
+      },
+      set(value) {
+        this.setDataValue("code", value?.trim().toUpperCase());
+      },
     },
     name: {
-      type: String,
-      required: [true, "Vui lòng nhập tên hàng hóa"],
-      trim: true,
+      type: DataTypes.STRING,
+      allowNull: false,
+      validate: {
+        notEmpty: true,
+      },
+      set(value) {
+        this.setDataValue("name", value?.trim());
+      },
     },
-    category: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "Category",
-      required: [true, "Vui lòng chọn danh mục"],
+    categoryId: {
+      type: DataTypes.INTEGER,
+      allowNull: false,
+      references: {
+        model: "Categories",
+        key: "id",
+      },
     },
     description: {
-      type: String,
-      trim: true,
+      type: DataTypes.TEXT,
+      allowNull: true,
     },
     unit: {
-      type: String,
-      enum: UNITS,
-      required: [true, "Vui lòng chọn đơn vị tính"],
-      default: "CAI",
+      type: DataTypes.ENUM(...UNITS),
+      allowNull: false,
+      defaultValue: "CAI",
     },
     price: {
-      type: Number,
-      required: [true, "Vui lòng nhập đơn giá"],
-      min: [0, "Đơn giá phải lớn hơn 0"],
+      type: DataTypes.DECIMAL(15, 2),
+      allowNull: false,
+      validate: {
+        min: 0,
+      },
     },
     minStock: {
-      type: Number,
-      default: 0,
-      min: 0,
+      type: DataTypes.DECIMAL(15, 2),
+      defaultValue: 0,
+      validate: {
+        min: 0,
+      },
     },
     maxStock: {
-      type: Number,
-      default: 0,
-      min: 0,
+      type: DataTypes.DECIMAL(15, 2),
+      defaultValue: 0,
+      validate: {
+        min: 0,
+      },
     },
     currentStock: {
-      type: Number,
-      default: 0,
-      min: 0,
+      type: DataTypes.DECIMAL(15, 2),
+      defaultValue: 0,
+      validate: {
+        min: 0,
+      },
     },
-    warehouse: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "Warehouse",
-      required: [true, "Vui lòng chọn kho"],
+    warehouseId: {
+      type: DataTypes.INTEGER,
+      allowNull: false,
+      references: {
+        model: "Warehouses",
+        key: "id",
+      },
     },
     barcode: {
-      type: String,
-      trim: true,
-      sparse: true,
+      type: DataTypes.STRING,
+      allowNull: true,
+      unique: true,
+      sparse: true, // MySQL không hỗ trợ sparse index, sẽ xử lý bằng cách khác
     },
     qrCode: {
-      type: String,
-      trim: true,
+      type: DataTypes.STRING,
+      allowNull: true,
     },
     specifications: {
-      type: String,
-      trim: true,
+      type: DataTypes.TEXT,
+      allowNull: true,
     },
     model: {
-      type: String,
-      trim: true,
+      type: DataTypes.STRING,
+      allowNull: true,
     },
     manufacturer: {
-      type: String,
-      trim: true,
+      type: DataTypes.STRING,
+      allowNull: true,
     },
     origin: {
-      type: String,
-      trim: true,
+      type: DataTypes.STRING,
+      allowNull: true,
     },
-    images: [
-      {
-        type: String,
-      },
-    ],
+    images: {
+      type: DataTypes.JSON,
+      allowNull: true,
+      defaultValue: [],
+    },
     isActive: {
-      type: Boolean,
-      default: true,
+      type: DataTypes.BOOLEAN,
+      defaultValue: true,
     },
   },
   {
-    timestamps: true,
+    tableName: "Products",
+    indexes: [
+      { fields: ["categoryId"] },
+      { fields: ["warehouseId"] },
+      { fields: ["currentStock"] },
+      { fields: ["code"], unique: true },
+      { fields: ["name"] },
+    ],
+    hooks: {
+      beforeSave: async (product) => {
+        if (product.minStock > product.maxStock) {
+          throw new Error("Mức tồn kho tối thiểu không được lớn hơn mức tối đa");
+        }
+      },
+    },
   }
 );
 
-// Index để tối ưu query
-// code đã có unique: true nên không cần index riêng
-productSchema.index({ name: "text" });
-productSchema.index({ category: 1 });
-productSchema.index({ warehouse: 1 });
-productSchema.index({ currentStock: 1 });
-productSchema.index({ barcode: 1, sparse: true });
-
-// Virtual để kiểm tra trạng thái tồn kho
-productSchema.virtual("stockStatus").get(function () {
+// Virtual để kiểm tra trạng thái tồn kho (sẽ được xử lý ở application level)
+Product.prototype.getStockStatus = function () {
   if (this.currentStock <= this.minStock) {
     return "LOW";
   } else if (this.currentStock >= this.maxStock) {
     return "HIGH";
   }
   return "NORMAL";
-});
+};
 
-// Middleware để validate minStock < maxStock
-// Sử dụng async function để đồng nhất với các model khác
-productSchema.pre("save", async function () {
-  if (this.minStock > this.maxStock) {
-    throw new Error("Mức tồn kho tối thiểu không được lớn hơn mức tối đa");
-  }
-});
-
-// Cho phép sử dụng virtual khi chuyển sang JSON
-productSchema.set("toJSON", { virtuals: true });
-productSchema.set("toObject", { virtuals: true });
-
-module.exports = mongoose.model("Product", productSchema);
+module.exports = Product;

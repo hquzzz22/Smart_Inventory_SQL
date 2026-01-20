@@ -1,4 +1,5 @@
-const Supplier = require("../models/Supplier");
+const { Supplier } = require("../models");
+const { Op } = require("sequelize");
 const {
   successResponse,
   errorResponse,
@@ -9,30 +10,33 @@ const { asyncHandler } = require("../middleware/errorHandler");
 
 const getAll = asyncHandler(async (req, res) => {
   const { page = 1, limit = 10, search } = req.query;
-  const query = {};
+  const where = {};
+  
   if (search) {
-    query.$or = [
-      { code: { $regex: search, $options: "i" } },
-      { name: { $regex: search, $options: "i" } },
+    where[Op.or] = [
+      { code: { [Op.like]: `%${search}%` } },
+      { name: { [Op.like]: `%${search}%` } },
     ];
   }
 
-  const suppliers = await Supplier.find(query)
-    .limit(limit * 1)
-    .skip((page - 1) * limit)
-    .sort({ createdAt: -1 });
+  const offset = (page - 1) * limit;
+  const { count, rows: suppliers } = await Supplier.findAndCountAll({
+    where,
+    limit: parseInt(limit),
+    offset: parseInt(offset),
+    order: [["createdAt", "DESC"]],
+  });
 
-  const total = await Supplier.countDocuments(query);
   return successResponse(res, {
     suppliers,
-    totalPages: Math.ceil(total / limit),
-    currentPage: page,
-    total,
+    totalPages: Math.ceil(count / limit),
+    currentPage: parseInt(page),
+    total: count,
   });
 });
 
 const getById = asyncHandler(async (req, res) => {
-  const supplier = await Supplier.findById(req.params.id);
+  const supplier = await Supplier.findByPk(req.params.id);
   if (!supplier) {
     return errorResponse(
       res,
@@ -49,10 +53,7 @@ const create = asyncHandler(async (req, res) => {
 });
 
 const update = asyncHandler(async (req, res) => {
-  const supplier = await Supplier.findByIdAndUpdate(req.params.id, req.body, {
-    new: true,
-    runValidators: true,
-  });
+  const supplier = await Supplier.findByPk(req.params.id);
   if (!supplier) {
     return errorResponse(
       res,
@@ -60,11 +61,13 @@ const update = asyncHandler(async (req, res) => {
       HTTP_STATUS.NOT_FOUND
     );
   }
+
+  await supplier.update(req.body);
   return successResponse(res, supplier);
 });
 
 const deleteSupplier = asyncHandler(async (req, res) => {
-  const supplier = await Supplier.findById(req.params.id);
+  const supplier = await Supplier.findByPk(req.params.id);
   if (!supplier) {
     return errorResponse(
       res,
@@ -72,7 +75,7 @@ const deleteSupplier = asyncHandler(async (req, res) => {
       HTTP_STATUS.NOT_FOUND
     );
   }
-  await supplier.deleteOne();
+  await supplier.destroy();
   return successResponse(res, null, "Xóa nhà cung cấp thành công");
 });
 

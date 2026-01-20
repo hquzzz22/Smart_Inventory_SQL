@@ -1,4 +1,5 @@
-const User = require("../models/User");
+const { User, Warehouse } = require("../models");
+const { Op } = require("sequelize");
 const {
   successResponse,
   errorResponse,
@@ -10,41 +11,55 @@ const { asyncHandler } = require("../middleware/errorHandler");
 // Lấy tất cả users
 const getAll = asyncHandler(async (req, res) => {
   const { page = 1, limit = 10, search, role, warehouse } = req.query;
-  const query = {};
+  const where = {};
 
   if (search) {
-    query.$or = [
-      { username: { $regex: search, $options: "i" } },
-      { fullName: { $regex: search, $options: "i" } },
-      { email: { $regex: search, $options: "i" } },
+    where[Op.or] = [
+      { username: { [Op.like]: `%${search}%` } },
+      { fullName: { [Op.like]: `%${search}%` } },
+      { email: { [Op.like]: `%${search}%` } },
     ];
   }
 
-  if (role) query.role = role;
-  if (warehouse) query.warehouse = warehouse;
+  if (role) where.role = role;
+  if (warehouse) where.warehouseId = warehouse;
 
-  const users = await User.find(query)
-    .select("-password")
-    .populate("warehouse", "name code")
-    .limit(limit * 1)
-    .skip((page - 1) * limit)
-    .sort({ createdAt: -1 });
-
-  const total = await User.countDocuments(query);
+  const offset = (page - 1) * limit;
+  const { count, rows: users } = await User.findAndCountAll({
+    where,
+    attributes: { exclude: ["password", "refreshToken"] },
+    include: [
+      {
+        model: Warehouse,
+        as: "warehouse",
+        attributes: ["name", "code"],
+      },
+    ],
+    limit: parseInt(limit),
+    offset: parseInt(offset),
+    order: [["createdAt", "DESC"]],
+  });
 
   return successResponse(res, {
     users,
-    totalPages: Math.ceil(total / limit),
-    currentPage: page,
-    total,
+    totalPages: Math.ceil(count / limit),
+    currentPage: parseInt(page),
+    total: count,
   });
 });
 
 // Lấy user theo ID
 const getById = asyncHandler(async (req, res) => {
-  const user = await User.findById(req.params.id)
-    .select("-password")
-    .populate("warehouse", "name code");
+  const user = await User.findByPk(req.params.id, {
+    attributes: { exclude: ["password", "refreshToken"] },
+    include: [
+      {
+        model: Warehouse,
+        as: "warehouse",
+        attributes: ["name", "code"],
+      },
+    ],
+  });
 
   if (!user) {
     return errorResponse(res, "Không tìm thấy người dùng", HTTP_STATUS.NOT_FOUND);
@@ -58,7 +73,9 @@ const create = asyncHandler(async (req, res) => {
   const { username, password, fullName, email, phone, role, warehouse } = req.body;
 
   const existingUser = await User.findOne({
-    $or: [{ username }, { email }],
+    where: {
+      [Op.or]: [{ username }, { email }],
+    },
   });
 
   if (existingUser) {
@@ -76,12 +93,19 @@ const create = asyncHandler(async (req, res) => {
     email,
     phone,
     role,
-    warehouse,
+    warehouseId: warehouse,
   });
 
-  const userResponse = await User.findById(user._id)
-    .select("-password")
-    .populate("warehouse", "name code");
+  const userResponse = await User.findByPk(user.id, {
+    attributes: { exclude: ["password", "refreshToken"] },
+    include: [
+      {
+        model: Warehouse,
+        as: "warehouse",
+        attributes: ["name", "code"],
+      },
+    ],
+  });
 
   return createdResponse(res, userResponse);
 });
@@ -90,48 +114,56 @@ const create = asyncHandler(async (req, res) => {
 const update = asyncHandler(async (req, res) => {
   const { fullName, email, phone, role, warehouse, password } = req.body;
 
-  const user = await User.findById(req.params.id);
+  const user = await User.findByPk(req.params.id);
   if (!user) {
     return errorResponse(res, "Không tìm thấy người dùng", HTTP_STATUS.NOT_FOUND);
   }
 
   // Kiểm tra email trùng lặp
   if (email && email !== user.email) {
-    const existingUser = await User.findOne({ email });
+    const existingUser = await User.findOne({ where: { email } });
     if (existingUser) {
       return errorResponse(res, "Email đã tồn tại", HTTP_STATUS.CONFLICT);
     }
   }
 
   // Cập nhật các trường thông tin
-  if (fullName !== undefined) user.fullName = fullName;
-  if (email !== undefined) user.email = email;
-  if (phone !== undefined) user.phone = phone;
-  if (role !== undefined) user.role = role;
-  if (warehouse !== undefined) user.warehouse = warehouse;
+  const updateData = {};
+  if (fullName !== undefined) updateData.fullName = fullName;
+  if (email !== undefined) updateData.email = email;
+  if (phone !== undefined) updateData.phone = phone;
+  if (role !== undefined) updateData.role = role;
+  if (warehouse !== undefined) updateData.warehouseId = warehouse;
   
   // Cập nhật password nếu có
   if (password && password.trim() !== "") {
-    user.password = password;
+    updateData.password = password;
   }
 
-  await user.save();
+  await user.update(updateData);
 
-  const userResponse = await User.findById(user._id)
-    .select("-password")
-    .populate("warehouse", "name code");
+  const userResponse = await User.findByPk(user.id, {
+    attributes: { exclude: ["password", "refreshToken"] },
+    include: [
+      {
+        model: Warehouse,
+        as: "warehouse",
+        attributes: ["name", "code"],
+      },
+    ],
+  });
 
   return successResponse(res, userResponse);
 });
 
 // Xóa user
 const deleteUser = asyncHandler(async (req, res) => {
-  const user = await User.findById(req.params.id);
+  const user = await User.findByPk(req.params.id);
   if (!user) {
     return errorResponse(res, "Không tìm thấy người dùng", HTTP_STATUS.NOT_FOUND);
   }
 
-  await user.deleteOne();
+  await user.destroy();
 
   return successResponse(res, null, "Xóa người dùng thành công");
 });
@@ -143,4 +175,3 @@ module.exports = {
   update,
   delete: deleteUser,
 };
-

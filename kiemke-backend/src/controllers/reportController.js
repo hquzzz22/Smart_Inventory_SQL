@@ -1,95 +1,98 @@
-const InventoryReport = require("../models/InventoryReport");
-const InventoryCard = require("../models/InventoryCard");
-const Product = require("../models/Product");
+const { InventoryCard, Product, Warehouse } = require("../models");
+const { Op } = require("sequelize");
 const {
   successResponse,
   errorResponse,
-  createdResponse,
 } = require("../utils/response");
 const { HTTP_STATUS, REPORT_TYPES } = require("../config/constant");
 const { asyncHandler } = require("../middleware/errorHandler");
 const ExcelJS = require("exceljs");
 
-// Lấy báo cáo tồn kho
-const getInventoryReport = asyncHandler(async (req, res) => {
-  const { warehouse, startDate, endDate, reportType } = req.query;
-
-  if (!startDate || !endDate) {
-    return errorResponse(
-      res,
-      "Vui lòng cung cấp ngày bắt đầu và ngày kết thúc",
-      HTTP_STATUS.BAD_REQUEST
-    );
-  }
-
+// Helper function để lấy dữ liệu báo cáo
+async function getInventoryReportDataHelper(
+  warehouse,
+  startDate,
+  endDate,
+  reportType
+) {
   const start = new Date(startDate);
   const end = new Date(endDate);
   end.setHours(23, 59, 59, 999);
 
-  // Lấy tất cả sản phẩm trong kho (nếu có)
-  const query = {};
+  const where = {};
   if (warehouse) {
-    query.warehouse = warehouse;
+    where.warehouseId = warehouse;
   }
 
-  // Lấy tất cả sản phẩm
-  const products = await Product.find(query).populate("warehouse", "name code");
+  const products = await Product.findAll({
+    where,
+    include: [
+      {
+        model: Warehouse,
+        as: "warehouse",
+        attributes: ["name", "code"],
+      },
+    ],
+  });
 
   const reportItems = [];
 
   for (const product of products) {
-    // Lấy tồn đầu kỳ (số dư trước ngày bắt đầu)
+    const productWarehouseId = product.warehouseId || warehouse;
+    if (!productWarehouseId) continue;
+
     const openingBalanceCard = await InventoryCard.findOne({
-      product: product._id,
-      warehouse: product.warehouse,
-      transactionDate: { $lt: start },
-    })
-      .sort({ transactionDate: -1, createdAt: -1 })
-      .limit(1);
+      where: {
+        productId: product.id,
+        warehouseId: productWarehouseId,
+        transactionDate: { [Op.lt]: start },
+      },
+      order: [["transactionDate", "DESC"], ["createdAt", "DESC"]],
+    });
 
     const openingBalance = openingBalanceCard
-      ? openingBalanceCard.balance
-      : product.currentStock || 0;
+      ? parseFloat(openingBalanceCard.balance)
+      : parseFloat(product.currentStock || 0);
 
-    // Lấy tổng nhập trong kỳ
-    const receiptCards = await InventoryCard.find({
-      product: product._id,
-      warehouse: product.warehouse,
-      transactionDate: { $gte: start, $lte: end },
-      transactionType: "RECEIPT",
+    const receiptCards = await InventoryCard.findAll({
+      where: {
+        productId: product.id,
+        warehouseId: productWarehouseId,
+        transactionDate: { [Op.between]: [start, end] },
+        transactionType: "RECEIPT",
+      },
     });
 
     const totalReceipt = receiptCards.reduce(
-      (sum, card) => sum + card.quantityIn,
+      (sum, card) => sum + parseFloat(card.quantityIn || 0),
       0
     );
 
-    // Lấy tổng xuất trong kỳ
-    const issueCards = await InventoryCard.find({
-      product: product._id,
-      warehouse: product.warehouse,
-      transactionDate: { $gte: start, $lte: end },
-      transactionType: "ISSUE",
+    const issueCards = await InventoryCard.findAll({
+      where: {
+        productId: product.id,
+        warehouseId: productWarehouseId,
+        transactionDate: { [Op.between]: [start, end] },
+        transactionType: "ISSUE",
+      },
     });
 
     const totalIssue = issueCards.reduce(
-      (sum, card) => sum + card.quantityOut,
+      (sum, card) => sum + parseFloat(card.quantityOut || 0),
       0
     );
 
-    // Tồn cuối kỳ
     const closingBalance = openingBalance + totalReceipt - totalIssue;
 
-    // Lấy giá trung bình
     const avgPrice =
       receiptCards.length > 0
-        ? receiptCards.reduce((sum, card) => sum + card.price, 0) /
+        ? receiptCards.reduce((sum, card) => sum + parseFloat(card.price || 0), 0) /
           receiptCards.length
-        : product.price || 0;
+        : parseFloat(product.price || 0);
 
     reportItems.push({
       product: {
-        _id: product._id,
+        id: product.id,
         code: product.code,
         name: product.name,
         unit: product.unit,
@@ -104,7 +107,6 @@ const getInventoryReport = asyncHandler(async (req, res) => {
     });
   }
 
-  // Tính tổng hợp
   const summary = {
     totalProducts: reportItems.length,
     totalOpeningValue: reportItems.reduce(
@@ -125,14 +127,36 @@ const getInventoryReport = asyncHandler(async (req, res) => {
     ),
   };
 
-  return successResponse(res, {
+  return {
     reportType: reportType || REPORT_TYPES.MONTHLY,
     warehouse: warehouse || null,
     startDate: start,
     endDate: end,
     items: reportItems,
     summary,
-  });
+  };
+}
+
+// Lấy báo cáo tồn kho
+const getInventoryReport = asyncHandler(async (req, res) => {
+  const { warehouse, startDate, endDate, reportType } = req.query;
+
+  if (!startDate || !endDate) {
+    return errorResponse(
+      res,
+      "Vui lòng cung cấp ngày bắt đầu và ngày kết thúc",
+      HTTP_STATUS.BAD_REQUEST
+    );
+  }
+
+  const reportData = await getInventoryReportDataHelper(
+    warehouse,
+    startDate,
+    endDate,
+    reportType
+  );
+
+  return successResponse(res, reportData);
 });
 
 // Xuất báo cáo Excel
@@ -221,118 +245,6 @@ const exportInventoryReport = asyncHandler(async (req, res) => {
   await workbook.xlsx.write(res);
   res.end();
 });
-
-// Helper function để lấy dữ liệu báo cáo
-async function getInventoryReportDataHelper(
-  warehouse,
-  startDate,
-  endDate,
-  reportType
-) {
-  const start = new Date(startDate);
-  const end = new Date(endDate);
-  end.setHours(23, 59, 59, 999);
-
-  const query = {};
-  if (warehouse) {
-    query.warehouse = warehouse;
-  }
-
-  const products = await Product.find(query).populate("warehouse", "name code");
-
-  const reportItems = [];
-
-  for (const product of products) {
-    const openingBalanceCard = await InventoryCard.findOne({
-      product: product._id,
-      warehouse: product.warehouse,
-      transactionDate: { $lt: start },
-    })
-      .sort({ transactionDate: -1, createdAt: -1 })
-      .limit(1);
-
-    const openingBalance = openingBalanceCard
-      ? openingBalanceCard.balance
-      : product.currentStock || 0;
-
-    const receiptCards = await InventoryCard.find({
-      product: product._id,
-      warehouse: product.warehouse,
-      transactionDate: { $gte: start, $lte: end },
-      transactionType: "RECEIPT",
-    });
-
-    const totalReceipt = receiptCards.reduce(
-      (sum, card) => sum + card.quantityIn,
-      0
-    );
-
-    const issueCards = await InventoryCard.find({
-      product: product._id,
-      warehouse: product.warehouse,
-      transactionDate: { $gte: start, $lte: end },
-      transactionType: "ISSUE",
-    });
-
-    const totalIssue = issueCards.reduce(
-      (sum, card) => sum + card.quantityOut,
-      0
-    );
-
-    const closingBalance = openingBalance + totalReceipt - totalIssue;
-
-    const avgPrice =
-      receiptCards.length > 0
-        ? receiptCards.reduce((sum, card) => sum + card.price, 0) /
-          receiptCards.length
-        : product.price || 0;
-
-    reportItems.push({
-      product: {
-        _id: product._id,
-        code: product.code,
-        name: product.name,
-        unit: product.unit,
-      },
-      openingBalance,
-      totalReceipt,
-      totalIssue,
-      closingBalance,
-      price: avgPrice,
-      openingValue: openingBalance * avgPrice,
-      closingValue: closingBalance * avgPrice,
-    });
-  }
-
-  const summary = {
-    totalProducts: reportItems.length,
-    totalOpeningValue: reportItems.reduce(
-      (sum, item) => sum + item.openingValue,
-      0
-    ),
-    totalReceiptValue: reportItems.reduce(
-      (sum, item) => sum + item.totalReceipt * item.price,
-      0
-    ),
-    totalIssueValue: reportItems.reduce(
-      (sum, item) => sum + item.totalIssue * item.price,
-      0
-    ),
-    totalClosingValue: reportItems.reduce(
-      (sum, item) => sum + item.closingValue,
-      0
-    ),
-  };
-
-  return {
-    reportType: reportType || REPORT_TYPES.MONTHLY,
-    warehouse: warehouse || null,
-    startDate: start,
-    endDate: end,
-    items: reportItems,
-    summary,
-  };
-}
 
 module.exports = {
   getInventoryReport,

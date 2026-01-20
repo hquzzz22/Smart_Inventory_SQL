@@ -1,4 +1,5 @@
 const { HTTP_STATUS, ERROR_MESSAGES } = require("../config/constant");
+const { Op } = require("sequelize");
 
 // Middleware phân quyền theo role
 const authorize = (...roles) => {
@@ -34,7 +35,8 @@ const checkWarehouseAccess = (req, res, next) => {
 
   // Warehouse Keeper chỉ truy cập kho được phân công
   if (req.user.role === "WAREHOUSE_KEEPER") {
-    if (req.user.warehouse && req.user.warehouse.toString() === warehouseId) {
+    const userWarehouseId = req.user.warehouseId || req.user.warehouse;
+    if (userWarehouseId && userWarehouseId.toString() === warehouseId.toString()) {
       return next();
     }
 
@@ -48,16 +50,25 @@ const checkWarehouseAccess = (req, res, next) => {
 };
 
 // Middleware kiểm tra quyền sở hữu resource
-const checkOwnership = (model) => {
+const checkOwnership = (modelName) => {
   return async (req, res, next) => {
     try {
-      const Model = require(`../models/${model}`);
-      const doc = await Model.findById(req.params.id);
+      const models = require("../models");
+      const Model = models[modelName];
+
+      if (!Model) {
+        return res.status(HTTP_STATUS.INTERNAL_SERVER_ERROR).json({
+          success: false,
+          message: `Model ${modelName} không tồn tại`,
+        });
+      }
+
+      const doc = await Model.findByPk(req.params.id);
 
       if (!doc) {
         return res.status(HTTP_STATUS.NOT_FOUND).json({
           success: false,
-          message: `${model} không tồn tại`,
+          message: `${modelName} không tồn tại`,
         });
       }
 
@@ -67,10 +78,10 @@ const checkOwnership = (model) => {
       }
 
       // Kiểm tra createdBy
-      if (
-        doc.createdBy &&
-        doc.createdBy.toString() !== req.user._id.toString()
-      ) {
+      const createdById = doc.createdById || doc.createdBy;
+      const userId = req.user.id || req.user._id;
+      
+      if (createdById && createdById.toString() !== userId.toString()) {
         return res.status(HTTP_STATUS.FORBIDDEN).json({
           success: false,
           message: "Bạn không có quyền thao tác với tài nguyên này",

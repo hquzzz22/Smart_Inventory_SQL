@@ -1,4 +1,5 @@
-const StockTaking = require("../models/StockTaking");
+const { StockTaking, Warehouse, Product } = require("../models");
+const { Op } = require("sequelize");
 const {
   successResponse,
   errorResponse,
@@ -7,31 +8,75 @@ const {
 const { HTTP_STATUS } = require("../config/constant");
 const { asyncHandler } = require("../middleware/errorHandler");
 
+// Helper function để populate items.product
+const populateItemsProduct = async (items) => {
+  if (!items || !Array.isArray(items)) return items;
+  
+  const productIds = items
+    .map((item) => item.product || item.productId)
+    .filter(Boolean);
+  
+  if (productIds.length === 0) return items;
+  
+  const products = await Product.findAll({
+    where: { id: { [Op.in]: productIds } },
+    attributes: ["id", "name", "code", "unit"],
+  });
+  
+  const productMap = {};
+  products.forEach((p) => {
+    productMap[p.id] = p;
+  });
+  
+  return items.map((item) => ({
+    ...item,
+    product: productMap[item.product || item.productId] || null,
+  }));
+};
+
 const getAll = asyncHandler(async (req, res) => {
   const { page = 1, limit = 10, search, warehouse } = req.query;
-  const query = {};
-  if (search) query.code = { $regex: search, $options: "i" };
-  if (warehouse) query.warehouse = warehouse;
+  const where = {};
+  
+  if (search) {
+    where.code = { [Op.like]: `%${search}%` };
+  }
+  if (warehouse) where.warehouseId = warehouse;
 
-  const stockTakings = await StockTaking.find(query)
-    .populate("warehouse", "name code")
-    .limit(limit * 1)
-    .skip((page - 1) * limit)
-    .sort({ createdAt: -1 });
+  const offset = (page - 1) * limit;
+  const { count, rows: stockTakings } = await StockTaking.findAndCountAll({
+    where,
+    include: [
+      {
+        model: Warehouse,
+        as: "warehouse",
+        attributes: ["name", "code"],
+      },
+    ],
+    limit: parseInt(limit),
+    offset: parseInt(offset),
+    order: [["createdAt", "DESC"]],
+  });
 
-  const total = await StockTaking.countDocuments(query);
   return successResponse(res, {
     stockTakings,
-    totalPages: Math.ceil(total / limit),
-    currentPage: page,
-    total,
+    totalPages: Math.ceil(count / limit),
+    currentPage: parseInt(page),
+    total: count,
   });
 });
 
 const getById = asyncHandler(async (req, res) => {
-  const stockTaking = await StockTaking.findById(req.params.id)
-    .populate("warehouse", "name code")
-    .populate("items.product", "name code unit");
+  const stockTaking = await StockTaking.findByPk(req.params.id, {
+    include: [
+      {
+        model: Warehouse,
+        as: "warehouse",
+        attributes: ["name", "code"],
+      },
+    ],
+  });
+  
   if (!stockTaking) {
     return errorResponse(
       res,
@@ -39,24 +84,31 @@ const getById = asyncHandler(async (req, res) => {
       HTTP_STATUS.NOT_FOUND
     );
   }
-  return successResponse(res, stockTaking);
+  
+  const stockTakingData = stockTaking.toJSON();
+  stockTakingData.items = await populateItemsProduct(stockTakingData.items);
+  
+  return successResponse(res, stockTakingData);
 });
 
 const create = asyncHandler(async (req, res) => {
   const stockTaking = await StockTaking.create(req.body);
-  const populated = await StockTaking.findById(stockTaking._id).populate(
-    "warehouse",
-    "name code"
-  );
+  
+  const populated = await StockTaking.findByPk(stockTaking.id, {
+    include: [
+      {
+        model: Warehouse,
+        as: "warehouse",
+        attributes: ["name", "code"],
+      },
+    ],
+  });
+  
   return createdResponse(res, populated);
 });
 
 const update = asyncHandler(async (req, res) => {
-  const stockTaking = await StockTaking.findByIdAndUpdate(
-    req.params.id,
-    req.body,
-    { new: true, runValidators: true }
-  ).populate("warehouse", "name code");
+  const stockTaking = await StockTaking.findByPk(req.params.id);
   if (!stockTaking) {
     return errorResponse(
       res,
@@ -64,11 +116,24 @@ const update = asyncHandler(async (req, res) => {
       HTTP_STATUS.NOT_FOUND
     );
   }
-  return successResponse(res, stockTaking);
+
+  await stockTaking.update(req.body);
+  
+  const updated = await StockTaking.findByPk(stockTaking.id, {
+    include: [
+      {
+        model: Warehouse,
+        as: "warehouse",
+        attributes: ["name", "code"],
+      },
+    ],
+  });
+  
+  return successResponse(res, updated);
 });
 
 const deleteStockTaking = asyncHandler(async (req, res) => {
-  const stockTaking = await StockTaking.findById(req.params.id);
+  const stockTaking = await StockTaking.findByPk(req.params.id);
   if (!stockTaking) {
     return errorResponse(
       res,
@@ -76,7 +141,7 @@ const deleteStockTaking = asyncHandler(async (req, res) => {
       HTTP_STATUS.NOT_FOUND
     );
   }
-  await stockTaking.deleteOne();
+  await stockTaking.destroy();
   return successResponse(res, null, "Xóa phiếu kiểm kê thành công");
 });
 

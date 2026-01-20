@@ -1,105 +1,79 @@
-const mongoose = require("mongoose");
+const { DataTypes } = require("sequelize");
+const { sequelize } = require("../config/database");
 const { REPORT_TYPES } = require("../config/constant");
 
-const inventoryReportSchema = new mongoose.Schema(
+const InventoryReport = sequelize.define(
+  "InventoryReport",
   {
+    id: {
+      type: DataTypes.INTEGER,
+      primaryKey: true,
+      autoIncrement: true,
+    },
     code: {
-      type: String,
-      required: [true, "Vui lòng nhập mã báo cáo"],
+      type: DataTypes.STRING,
+      allowNull: false,
       unique: true,
-      trim: true,
-      uppercase: true,
+      validate: {
+        notEmpty: true,
+      },
+      set(value) {
+        this.setDataValue("code", value?.trim().toUpperCase());
+      },
     },
     reportType: {
-      type: String,
-      enum: Object.values(REPORT_TYPES),
-      required: true,
+      type: DataTypes.ENUM(...Object.values(REPORT_TYPES)),
+      allowNull: false,
     },
-    warehouse: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "Warehouse",
+    warehouseId: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      references: {
+        model: "Warehouses",
+        key: "id",
+      },
     },
     startDate: {
-      type: Date,
-      required: true,
+      type: DataTypes.DATE,
+      allowNull: false,
     },
     endDate: {
-      type: Date,
-      required: true,
+      type: DataTypes.DATE,
+      allowNull: false,
     },
-    items: [
-      {
-        product: {
-          type: mongoose.Schema.Types.ObjectId,
-          ref: "Product",
-          required: true,
-        },
-        productCode: String,
-        productName: String,
-        unit: String,
-        openingBalance: {
-          type: Number,
-          default: 0,
-        },
-        totalReceipt: {
-          type: Number,
-          default: 0,
-        },
-        totalIssue: {
-          type: Number,
-          default: 0,
-        },
-        closingBalance: {
-          type: Number,
-          default: 0,
-        },
-        price: Number,
-        openingValue: Number,
-        closingValue: Number,
-      },
-    ],
+    items: {
+      type: DataTypes.JSON,
+      allowNull: false,
+      defaultValue: [],
+    },
     summary: {
-      totalProducts: {
-        type: Number,
-        default: 0,
-      },
-      totalOpeningValue: {
-        type: Number,
-        default: 0,
-      },
-      totalReceiptValue: {
-        type: Number,
-        default: 0,
-      },
-      totalIssueValue: {
-        type: Number,
-        default: 0,
-      },
-      totalClosingValue: {
-        type: Number,
-        default: 0,
-      },
+      type: DataTypes.JSON,
+      allowNull: true,
+      defaultValue: {},
     },
-    createdBy: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "User",
-      required: true,
+    createdById: {
+      type: DataTypes.INTEGER,
+      allowNull: false,
+      references: {
+        model: "Users",
+        key: "id",
+      },
     },
     note: {
-      type: String,
-      trim: true,
+      type: DataTypes.TEXT,
+      allowNull: true,
     },
   },
   {
-    timestamps: true,
+    tableName: "InventoryReports",
+    indexes: [
+      { fields: ["warehouseId"] },
+      { fields: ["reportType"] },
+      { fields: ["startDate", "endDate"] },
+      { fields: ["createdAt"] },
+      { fields: ["code"], unique: true },
+    ],
   }
 );
 
-// Index
-// code đã có unique: true nên không cần index riêng
-inventoryReportSchema.index({ warehouse: 1 });
-inventoryReportSchema.index({ reportType: 1 });
-inventoryReportSchema.index({ startDate: 1, endDate: 1 });
-inventoryReportSchema.index({ createdAt: -1 });
-
-module.exports = mongoose.model("InventoryReport", inventoryReportSchema);
+module.exports = InventoryReport;

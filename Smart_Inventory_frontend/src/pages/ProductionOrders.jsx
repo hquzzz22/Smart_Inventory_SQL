@@ -104,6 +104,22 @@ export default function ProductionOrders() {
   const handleOpenModal = (order = null) => {
     if (order) {
       setEditingOrder(order);
+      
+      // Xử lý finishedProducts an toàn
+      let finishedProductsArray = [];
+      if (order.finishedProducts) {
+        if (Array.isArray(order.finishedProducts)) {
+          finishedProductsArray = order.finishedProducts;
+        } else if (typeof order.finishedProducts === 'string') {
+          try {
+            finishedProductsArray = JSON.parse(order.finishedProducts);
+          } catch (e) {
+            console.error("Error parsing finishedProducts:", e);
+            finishedProductsArray = [];
+          }
+        }
+      }
+      
       setFormData({
         code: order.code || "",
         warehouse: order.warehouse?._id || order.warehouse || "",
@@ -116,9 +132,9 @@ export default function ProductionOrders() {
         expectedDate: order.expectedDate
           ? new Date(order.expectedDate).toISOString().split("T")[0]
           : "",
-        finishedProducts: order.finishedProducts
-          ? order.finishedProducts.map((item) => ({
-              product: item.product?._id || item.product || "",
+        finishedProducts: Array.isArray(finishedProductsArray)
+          ? finishedProductsArray.map((item) => ({
+              product: item.product?._id || item.product?.id || item.product || "",
               quantity: item.quantity || 0,
               price: item.price || 0,
               amount: item.amount || 0,
@@ -198,9 +214,11 @@ export default function ProductionOrders() {
 
     // Tự động lấy đơn giá từ sản phẩm khi chọn sản phẩm
     if (field === "product" && value) {
-      const selectedProduct = products.find((p) => p._id === value);
-      if (selectedProduct && selectedProduct.price) {
-        newProducts[index].price = selectedProduct.price;
+      const selectedProduct = products.find(
+        (p) => String(p._id ?? p.id) === String(value)
+      );
+      if (selectedProduct && selectedProduct.price != null) {
+        newProducts[index].price = Number(selectedProduct.price) || 0;
       }
     }
 
@@ -283,8 +301,8 @@ export default function ProductionOrders() {
         note: formData.note?.trim() || undefined,
       };
 
-      // Chỉ Admin mới được gửi status và confirmedForFinishedProductInput
-      if (user?.role === "ADMIN") {
+      // Chỉ Admin và Ban giám đốc mới được gửi status và confirmedForFinishedProductInput
+      if (user?.role === "ADMIN" || user?.role === "DIRECTOR") {
         payload.status = formData.status;
         payload.confirmedForFinishedProductInput = formData.confirmedForFinishedProductInput;
       } else {
@@ -293,12 +311,12 @@ export default function ProductionOrders() {
       }
 
       if (editingOrder) {
-        // Cảnh báo Admin nếu chỉnh sửa lệnh đã được duyệt/hoàn thành
+        // Cảnh báo Admin và Ban giám đốc nếu chỉnh sửa lệnh đã được duyệt/hoàn thành
         if (
           (editingOrder.status === "APPROVED" ||
             editingOrder.status === "IN_PROGRESS" ||
             editingOrder.status === "COMPLETED") &&
-          user?.role === "ADMIN"
+          (user?.role === "ADMIN" || user?.role === "DIRECTOR")
         ) {
           if (
             !confirm(
@@ -575,7 +593,7 @@ export default function ProductionOrders() {
                   </button>
                 )}
               {canEdit &&
-                (user?.role === "ADMIN" ||
+                ((user?.role === "ADMIN" || user?.role === "DIRECTOR") ||
                   (row.status !== "APPROVED" &&
                     row.status !== "IN_PROGRESS" &&
                     row.status !== "COMPLETED")) && (
@@ -974,8 +992,8 @@ export default function ProductionOrders() {
             </div>
           </div>
 
-          {/* Trạng thái và xác nhận nhập kho - chỉ Admin mới thấy khi chỉnh sửa */}
-          {user?.role === "ADMIN" && editingOrder && (
+          {/* Trạng thái và xác nhận nhập kho - chỉ Admin và Ban giám đốc mới thấy khi chỉnh sửa */}
+          {(user?.role === "ADMIN" || user?.role === "DIRECTOR") && editingOrder && (
             <div className="grid grid-cols-2 gap-4 mt-4">
               <Select
                 label="Trạng thái"

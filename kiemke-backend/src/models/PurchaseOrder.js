@@ -1,147 +1,161 @@
-const mongoose = require("mongoose");
+const { DataTypes } = require("sequelize");
+const { sequelize } = require("../config/database");
 const { PURCHASE_ORDER_STATUS } = require("../config/constant");
 
-const purchaseOrderSchema = new mongoose.Schema(
+const PurchaseOrder = sequelize.define(
+  "PurchaseOrder",
   {
+    id: {
+      type: DataTypes.INTEGER,
+      primaryKey: true,
+      autoIncrement: true,
+    },
     code: {
-      type: String,
-      required: [true, "Vui lòng nhập số đơn đặt hàng"],
+      type: DataTypes.STRING,
+      allowNull: false,
       unique: true,
-      trim: true,
-      uppercase: true,
+      validate: {
+        notEmpty: true,
+      },
+      set(value) {
+        this.setDataValue("code", value?.trim().toUpperCase());
+      },
     },
-    // Loại đơn hàng: SUPPLIER (từ nhà cung cấp) hoặc AGENT (từ đại lý)
     orderType: {
-      type: String,
-      enum: ["SUPPLIER", "AGENT"],
-      default: "SUPPLIER",
-      required: true,
+      type: DataTypes.ENUM("SUPPLIER", "AGENT"),
+      allowNull: false,
+      defaultValue: "SUPPLIER",
     },
-    supplier: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "Supplier",
+    supplierId: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      references: {
+        model: "Suppliers",
+        key: "id",
+      },
     },
-    agent: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "Agent",
+    agentId: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      references: {
+        model: "Agents",
+        key: "id",
+      },
     },
-    warehouse: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "Warehouse",
-      required: [true, "Vui lòng chọn kho nhập"],
+    warehouseId: {
+      type: DataTypes.INTEGER,
+      allowNull: false,
+      references: {
+        model: "Warehouses",
+        key: "id",
+      },
     },
-    // Kho nguồn (nếu là đơn hàng từ đại lý, lấy từ kho thành phẩm nào)
-    sourceWarehouse: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "Warehouse",
+    sourceWarehouseId: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      references: {
+        model: "Warehouses",
+        key: "id",
+      },
     },
     orderDate: {
-      type: Date,
-      default: Date.now,
-      required: true,
+      type: DataTypes.DATE,
+      allowNull: false,
+      defaultValue: DataTypes.NOW,
     },
     expectedDate: {
-      type: Date,
-      required: [true, "Vui lòng nhập ngày dự kiến nhận hàng"],
+      type: DataTypes.DATE,
+      allowNull: false,
     },
-    items: [
-      {
-        product: {
-          type: mongoose.Schema.Types.ObjectId,
-          ref: "Product",
-          required: true,
-        },
-        quantity: {
-          type: Number,
-          required: true,
-          min: [1, "Số lượng phải lớn hơn 0"],
-        },
-        price: {
-          type: Number,
-          required: true,
-          min: [0, "Đơn giá phải lớn hơn hoặc bằng 0"],
-        },
-        amount: {
-          type: Number,
-          required: true,
-        },
-        note: String,
-      },
-    ],
+    items: {
+      type: DataTypes.JSON,
+      allowNull: false,
+      defaultValue: [],
+    },
     totalAmount: {
-      type: Number,
-      required: true,
-      min: 0,
+      type: DataTypes.DECIMAL(15, 2),
+      allowNull: false,
+      validate: {
+        min: 0,
+      },
     },
     status: {
-      type: String,
-      enum: Object.values(PURCHASE_ORDER_STATUS),
-      default: PURCHASE_ORDER_STATUS.PENDING,
+      type: DataTypes.ENUM(...Object.values(PURCHASE_ORDER_STATUS)),
+      allowNull: false,
+      defaultValue: PURCHASE_ORDER_STATUS.PENDING,
     },
-    createdBy: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "User",
-      required: true,
+    createdById: {
+      type: DataTypes.INTEGER,
+      allowNull: false,
+      references: {
+        model: "Users",
+        key: "id",
+      },
     },
-    approvedBy: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "User",
+    approvedById: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      references: {
+        model: "Users",
+        key: "id",
+      },
     },
     approvedDate: {
-      type: Date,
+      type: DataTypes.DATE,
+      allowNull: true,
     },
     note: {
-      type: String,
-      trim: true,
+      type: DataTypes.TEXT,
+      allowNull: true,
     },
-    attachments: [
-      {
-        fileName: String,
-        fileUrl: String,
-        uploadDate: Date,
-      },
-    ],
+    attachments: {
+      type: DataTypes.JSON,
+      allowNull: true,
+      defaultValue: [],
+    },
   },
   {
-    timestamps: true,
+    tableName: "PurchaseOrders",
+    indexes: [
+      { fields: ["supplierId"] },
+      { fields: ["agentId"] },
+      { fields: ["warehouseId"] },
+      { fields: ["sourceWarehouseId"] },
+      { fields: ["orderType"] },
+      { fields: ["status"] },
+      { fields: ["orderDate"] },
+      { fields: ["code"], unique: true },
+    ],
+    hooks: {
+      beforeSave: async (order) => {
+        // Xử lý các trường rỗng
+        if (order.supplierId === "" || order.supplierId === null) {
+          order.supplierId = null;
+        }
+        if (order.agentId === "" || order.agentId === null) {
+          order.agentId = null;
+        }
+        if (order.sourceWarehouseId === "" || order.sourceWarehouseId === null) {
+          order.sourceWarehouseId = null;
+        }
+
+        // Chỉ tính lại tổng tiền khi items thay đổi (tạo mới hoặc cập nhật danh sách mặt hàng)
+        if (order.isNewRecord || order.changed("items")) {
+          if (order.items && Array.isArray(order.items) && order.items.length > 0) {
+            order.totalAmount = order.items.reduce((total, item) => {
+              if (!item.amount && item.quantity && item.price) {
+                item.amount = item.quantity * item.price;
+              }
+              return total + (parseFloat(item.amount) || 0);
+            }, 0);
+          } else {
+            order.totalAmount = 0;
+          }
+        }
+        // Nếu items không thay đổi, giữ nguyên totalAmount (tránh bị reset về 0 khi chỉ duyệt)
+      },
+    },
   }
 );
 
-// Index
-// code đã có unique: true nên không cần index riêng
-purchaseOrderSchema.index({ supplier: 1 });
-purchaseOrderSchema.index({ agent: 1 });
-purchaseOrderSchema.index({ warehouse: 1 });
-purchaseOrderSchema.index({ sourceWarehouse: 1 });
-purchaseOrderSchema.index({ orderType: 1 });
-purchaseOrderSchema.index({ status: 1 });
-purchaseOrderSchema.index({ orderDate: -1 });
-
-// Xử lý dữ liệu trước khi save
-purchaseOrderSchema.pre("save", async function () {
-  // Xử lý các trường ObjectId rỗng
-  if (this.supplier === "" || this.supplier === null) {
-    this.supplier = undefined;
-  }
-  if (this.agent === "" || this.agent === null) {
-    this.agent = undefined;
-  }
-  if (this.sourceWarehouse === "" || this.sourceWarehouse === null) {
-    this.sourceWarehouse = undefined;
-  }
-
-  // Tính tổng tiền
-  if (this.items && this.items.length > 0) {
-    this.totalAmount = this.items.reduce((total, item) => {
-      // Đảm bảo amount được tính nếu chưa có
-      if (!item.amount && item.quantity && item.price) {
-        item.amount = item.quantity * item.price;
-      }
-      return total + (item.amount || 0);
-    }, 0);
-  } else {
-    this.totalAmount = 0;
-  }
-});
-
-module.exports = mongoose.model("PurchaseOrder", purchaseOrderSchema);
+module.exports = PurchaseOrder;

@@ -77,18 +77,41 @@ export default function InventoryCards() {
   const filteredProducts = useMemo(() => {
     let filtered = products;
 
+    // Chỉ hiển thị sản phẩm có warehouse (đã được gán kho)
+    filtered = filtered.filter((p) => {
+      // Kiểm tra cả warehouseId và warehouse object
+      const hasWarehouseId = p.warehouseId !== null && p.warehouseId !== undefined;
+      const hasWarehouse = p.warehouse !== null && p.warehouse !== undefined;
+      return hasWarehouseId || hasWarehouse;
+    });
+
     // Lọc theo kho
     if (warehouseFilter) {
+      const normalizedWarehouseFilter = String(warehouseFilter);
       filtered = filtered.filter((p) => {
-        const warehouseId = p.warehouse?._id || p.warehouse;
-        return warehouseId === warehouseFilter;
+        // Lấy warehouseId từ nhiều nguồn
+        let warehouseId = p.warehouseId || 
+                         (p.warehouse?._id ?? p.warehouse?.id) || 
+                         (typeof p.warehouse === 'string' ? p.warehouse : null) ||
+                         (typeof p.warehouse === 'number' ? p.warehouse : null);
+        
+        // Chuẩn hóa thành string để so sánh
+        const normalizedWarehouseId = warehouseId ? String(warehouseId) : null;
+        return normalizedWarehouseId === normalizedWarehouseFilter;
       });
     } else if (warehouseTypeFilter) {
       // Nếu chỉ chọn loại kho, lọc theo loại kho
-      const warehouseIds = filteredWarehouses.map((w) => w._id);
+      const warehouseIds = filteredWarehouses.map((w) => String(w._id ?? w.id));
       filtered = filtered.filter((p) => {
-        const warehouseId = p.warehouse?._id || p.warehouse;
-        return warehouseIds.includes(warehouseId);
+        // Lấy warehouseId từ nhiều nguồn
+        let warehouseId = p.warehouseId || 
+                         (p.warehouse?._id ?? p.warehouse?.id) || 
+                         (typeof p.warehouse === 'string' ? p.warehouse : null) ||
+                         (typeof p.warehouse === 'number' ? p.warehouse : null);
+        
+        // Chuẩn hóa thành string để so sánh
+        const normalizedWarehouseId = warehouseId ? String(warehouseId) : null;
+        return normalizedWarehouseId && warehouseIds.includes(normalizedWarehouseId);
       });
     }
 
@@ -141,25 +164,32 @@ export default function InventoryCards() {
   }, [warehouseTypeFilter, warehouseFilter, warehouses]);
 
   const handleViewCard = async (product) => {
-    const productId = product._id;
-    // Đảm bảo warehouseId là string
-    let warehouseId = null;
-    if (product.warehouse) {
-      if (typeof product.warehouse === "string") {
-        warehouseId = product.warehouse;
-      } else if (product.warehouse._id) {
-        warehouseId = product.warehouse._id;
-      }
-    }
+    // Lấy productId từ nhiều nguồn
+    const productId = product._id ?? product.id;
+    
+    // Lấy warehouseId từ nhiều nguồn
+    let warehouseId = product.warehouseId || 
+                     (product.warehouse?._id ?? product.warehouse?.id) || 
+                     (typeof product.warehouse === 'string' ? product.warehouse : null) ||
+                     (typeof product.warehouse === 'number' ? product.warehouse : null);
+
+    console.log("View card - Product:", product);
+    console.log("View card - ProductId:", productId);
+    console.log("View card - WarehouseId:", warehouseId);
 
     if (!warehouseId) {
-      alert("Sản phẩm chưa được gán kho");
+      alert("Sản phẩm chưa được gán kho. Vui lòng gán kho cho sản phẩm trước khi xem thẻ kho.");
       return;
     }
 
     if (!productId) {
       alert("Không tìm thấy mã sản phẩm");
       return;
+    }
+    
+    // Chuẩn hóa warehouseId thành string/number để gửi API
+    if (typeof warehouseId === 'string' && !isNaN(warehouseId)) {
+      warehouseId = parseInt(warehouseId);
     }
 
     setSelectedProductId(productId);
@@ -300,10 +330,13 @@ export default function InventoryCards() {
             name="warehouse"
             value={warehouseFilter}
             onChange={(e) => setWarehouseFilter(e.target.value)}
-            options={filteredWarehouses.map((w) => ({
-              value: w._id,
-              label: w.name,
-            }))}
+            options={[
+              { value: "", label: "Tất cả kho" },
+              ...filteredWarehouses.map((w) => ({
+                value: String(w._id ?? w.id),
+                label: w.name,
+              })),
+            ]}
             placeholder="Tất cả kho"
             disabled={!warehouseTypeFilter && warehouses.length === 0}
           />

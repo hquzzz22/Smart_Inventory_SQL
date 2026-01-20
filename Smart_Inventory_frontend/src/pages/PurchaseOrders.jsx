@@ -103,28 +103,42 @@ export default function PurchaseOrders() {
   const handleOpenModal = (order = null) => {
     if (order) {
       setEditingOrder(order);
+      
+      // Xử lý items: có thể là array, JSON string, hoặc null/undefined
+      let itemsArray = [];
+      if (order.items) {
+        if (typeof order.items === 'string') {
+          try {
+            itemsArray = JSON.parse(order.items);
+          } catch (e) {
+            console.error('Error parsing items JSON:', e);
+            itemsArray = [];
+          }
+        } else if (Array.isArray(order.items)) {
+          itemsArray = order.items;
+        }
+      }
+      
       setFormData({
         code: order.code || "",
         orderType: order.orderType || "SUPPLIER",
-        supplier: order.supplier?._id || order.supplier || "",
-        agent: order.agent?._id || order.agent || "",
-        warehouse: order.warehouse?._id || order.warehouse || "",
-        sourceWarehouse: order.sourceWarehouse?._id || order.sourceWarehouse || "",
+        supplier: order.supplier?._id || order.supplier || order.supplierId || "",
+        agent: order.agent?._id || order.agent || order.agentId || "",
+        warehouse: order.warehouse?._id || order.warehouse || order.warehouseId || "",
+        sourceWarehouse: order.sourceWarehouse?._id || order.sourceWarehouse || order.sourceWarehouseId || "",
         orderDate: order.orderDate
           ? new Date(order.orderDate).toISOString().split("T")[0]
           : new Date().toISOString().split("T")[0],
         expectedDate: order.expectedDate
           ? new Date(order.expectedDate).toISOString().split("T")[0]
           : "",
-        items: order.items
-          ? order.items.map((item) => ({
-              product: item.product?._id || item.product || "",
-              quantity: item.quantity || 0,
-              price: item.price || 0,
-              amount: item.amount || 0,
-              note: item.note || "",
-            }))
-          : [],
+        items: itemsArray.map((item) => ({
+          product: item.product?._id || item.product || item.productId || "",
+          quantity: item.quantity || 0,
+          price: item.price || 0,
+          amount: item.amount || 0,
+          note: item.note || "",
+        })),
         status: order.status || "PENDING",
         note: order.note || "",
       });
@@ -199,9 +213,14 @@ export default function PurchaseOrders() {
 
     // Tự động lấy đơn giá từ sản phẩm khi chọn sản phẩm
     if (field === "product" && value) {
-      const selectedProduct = products.find((p) => p._id === value);
-      if (selectedProduct && selectedProduct.price) {
-        newItems[index].price = selectedProduct.price;
+      // Lưu ý: value từ <select> luôn là string, còn _id/id có thể là number
+      const selectedProduct = products.find(
+        (p) => String(p?._id ?? p?.id ?? "") === String(value)
+      );
+      if (selectedProduct) {
+        // DECIMAL từ API có thể là string -> ép sang number
+        const unitPrice = Number(selectedProduct.price) || 0;
+        newItems[index].price = unitPrice;
       }
     }
 
@@ -347,7 +366,9 @@ export default function PurchaseOrders() {
   };
 
   const getProductName = (productId) => {
-    const product = products.find((p) => p._id === productId);
+    const product = products.find(
+      (p) => String(p?._id ?? p?.id ?? "") === String(productId)
+    );
     return product ? `${product.code} - ${product.name}` : "";
   };
 

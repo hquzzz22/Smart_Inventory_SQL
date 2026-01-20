@@ -1,6 +1,13 @@
-const GoodsIssue = require("../models/GoodsIssue");
-const InventoryCard = require("../models/InventoryCard");
-const Product = require("../models/Product");
+const {
+  GoodsIssue,
+  InventoryCard,
+  Product,
+  Warehouse,
+  Agent,
+  ProductionOrder,
+  User,
+} = require("../models");
+const { Op } = require("sequelize");
 const {
   successResponse,
   errorResponse,
@@ -10,41 +17,209 @@ const {
   HTTP_STATUS,
   TRANSACTION_TYPES,
   GOODS_ISSUE_STATUS,
-  ERROR_MESSAGES,
+  USER_ROLES,
+  WAREHOUSE_TYPES,
 } = require("../config/constant");
 const { asyncHandler } = require("../middleware/errorHandler");
 
+// Helper function để populate items.product
+const populateItemsProduct = async (items) => {
+  if (!items || !Array.isArray(items)) return items;
+  
+  const productIds = items
+    .map((item) => item.product || item.productId)
+    .filter(Boolean);
+  
+  if (productIds.length === 0) return items;
+  
+  const products = await Product.findAll({
+    where: { id: { [Op.in]: productIds } },
+    attributes: ["id", "name", "code", "unit"],
+  });
+  
+  const productMap = {};
+  products.forEach((p) => {
+    productMap[p.id] = p;
+  });
+  
+  return items.map((item) => ({
+    ...item,
+    product: productMap[item.product || item.productId] || null,
+  }));
+};
+
+const resolveProductId = (item) => {
+  if (!item) return null;
+  if (item.productId) return item.productId;
+  if (item.product && typeof item.product === "object") {
+    return item.product.id || item.product._id || null;
+  }
+  return item.product || null;
+};
+
+// Tìm sản phẩm từ item bằng id hoặc code (fallback cho dữ liệu cũ lưu object/string)
+const findProductFromItem = async (item) => {
+  const id = resolveProductId(item);
+  if (id) {
+    const byId = await Product.findByPk(id);
+    if (byId) return byId;
+  }
+
+  const code =
+    (item?.product && item.product.code) ||
+    item?.code ||
+    (typeof item?.product === "string" ? item.product : null);
+  if (code) {
+    const byCode = await Product.findOne({ where: { code } });
+    if (byCode) return byCode;
+  }
+
+  return null;
+};
+
+// Chuẩn hóa items: đảm bảo có productId/product là ID, fallback tìm theo code, cập nhật lại issue nếu bổ sung được
+const normalizeIssueItemsProducts = async (issue) => {
+  if (!issue.items || !Array.isArray(issue.items)) {
+    return { items: [], missing: [] };
+  }
+
+  const normalized = [];
+  const missing = [];
+
+  for (let idx = 0; idx < issue.items.length; idx++) {
+    const item = issue.items[idx];
+    const product = await findProductFromItem(item);
+    if (!product) {
+      missing.push(idx);
+      normalized.push(item);
+      continue;
+    }
+    normalized.push({
+      ...item,
+      product: product.id,
+      productId: product.id,
+    });
+  }
+
+  // Nếu có sản phẩm tìm được, cập nhật issue.items để các lần sau không phải normalize lại
+  if (missing.length < issue.items.length) {
+    await issue.update({ items: normalized });
+  }
+
+  return { items: normalized, missing };
+};
+
 const getAll = asyncHandler(async (req, res) => {
   const { page = 1, limit = 10, search, status, warehouse } = req.query;
-  const query = {};
-  if (search) query.code = { $regex: search, $options: "i" };
-  if (status) query.status = status;
-  if (warehouse) query.warehouse = warehouse;
+  const where = {};
+  
+  if (search) {
+    where.code = { [Op.like]: `%${search}%` };
+  }
+  if (status) where.status = status;
+  if (warehouse) where.warehouseId = warehouse;
 
-  const issues = await GoodsIssue.find(query)
-    .populate("warehouse", "name code")
-    .populate("agent", "name code")
-    .populate("productionOrder", "code workshop")
-    .populate("items.product", "name code unit")
-    .limit(limit * 1)
-    .skip((page - 1) * limit)
-    .sort({ createdAt: -1 });
+  const offset = (page - 1) * limit;
+  const { count, rows: issues } = await GoodsIssue.findAndCountAll({
+    where,
+    include: [
+      {
+        model: Warehouse,
+        as: "warehouse",
+        attributes: ["id", "name", "code", "type"],
+      },
+      {
+        model: Agent,
+        as: "agent",
+        attributes: ["id", "name", "code"],
+        required: false,
+      },
+      {
+        model: ProductionOrder,
+        as: "productionOrder",
+        attributes: ["id", "code"],
+        required: false,
+      },
+      {
+        model: User,
+        as: "createdBy",
+        attributes: ["fullName", "username"],
+      },
+      {
+        model: User,
+        as: "approvedBy",
+        attributes: ["fullName", "username"],
+        required: false,
+      },
+      {
+        model: User,
+        as: "keeper",
+        attributes: ["fullName", "username"],
+        required: false,
+      },
+    ],
+    limit: parseInt(limit),
+    offset: parseInt(offset),
+    order: [["createdAt", "DESC"]],
+  });
 
-  const total = await GoodsIssue.countDocuments(query);
+  // Populate items.product cho từng issue
+  const issuesWithProducts = await Promise.all(
+    issues.map(async (issue) => {
+      const issueData = issue.toJSON();
+      issueData.items = await populateItemsProduct(issueData.items);
+      return issueData;
+    })
+  );
+
   return successResponse(res, {
-    issues,
-    totalPages: Math.ceil(total / limit),
-    currentPage: page,
-    total,
+    issues: issuesWithProducts,
+    totalPages: Math.ceil(count / limit),
+    currentPage: parseInt(page),
+    total: count,
   });
 });
 
 const getById = asyncHandler(async (req, res) => {
-  const issue = await GoodsIssue.findById(req.params.id)
-    .populate("warehouse", "name code")
-    .populate("agent", "name code")
-    .populate("productionOrder", "code workshop")
-    .populate("items.product", "name code unit");
+  const issue = await GoodsIssue.findByPk(req.params.id, {
+    include: [
+      {
+        model: Warehouse,
+        as: "warehouse",
+        attributes: ["id", "name", "code", "type"],
+      },
+      {
+        model: Agent,
+        as: "agent",
+        attributes: ["id", "name", "code"],
+        required: false,
+      },
+      {
+        model: ProductionOrder,
+        as: "productionOrder",
+        attributes: ["id", "code"],
+        required: false,
+      },
+      {
+        model: User,
+        as: "createdBy",
+        attributes: ["fullName", "username"],
+      },
+      {
+        model: User,
+        as: "approvedBy",
+        attributes: ["fullName", "username"],
+        required: false,
+      },
+      {
+        model: User,
+        as: "keeper",
+        attributes: ["fullName", "username"],
+        required: false,
+      },
+    ],
+  });
+  
   if (!issue) {
     return errorResponse(
       res,
@@ -52,16 +227,17 @@ const getById = asyncHandler(async (req, res) => {
       HTTP_STATUS.NOT_FOUND
     );
   }
-  return successResponse(res, issue);
+  
+  const issueData = issue.toJSON();
+  issueData.items = await populateItemsProduct(issueData.items);
+  
+  return successResponse(res, issueData);
 });
 
 const create = asyncHandler(async (req, res) => {
-  const { USER_ROLES, WAREHOUSE_TYPES } = require("../config/constant");
-  const Warehouse = require("../models/Warehouse");
-
   // Kiểm tra quyền tạo phiếu xuất theo loại kho
-  if (req.body.warehouse) {
-    const warehouse = await Warehouse.findById(req.body.warehouse);
+  if (req.body.warehouseId) {
+    const warehouse = await Warehouse.findByPk(req.body.warehouseId);
     if (!warehouse) {
       return errorResponse(res, "Không tìm thấy kho", HTTP_STATUS.NOT_FOUND);
     }
@@ -113,7 +289,7 @@ const create = asyncHandler(async (req, res) => {
         );
       }
       // Kho nguyên liệu/nhiên liệu/phụ tùng xuất theo lệnh sản xuất ban giám đốc
-      if (req.body.issueType === "PRODUCTION" && !req.body.productionOrder) {
+      if (req.body.issueType === "PRODUCTION" && !req.body.productionOrderId) {
         return errorResponse(
           res,
           "Phiếu xuất kho nguyên liệu/nhiên liệu/phụ tùng phải có lệnh sản xuất từ ban giám đốc",
@@ -122,10 +298,9 @@ const create = asyncHandler(async (req, res) => {
       }
 
       // Kiểm tra lệnh sản xuất có tồn tại và đã được duyệt không
-      if (req.body.issueType === "PRODUCTION" && req.body.productionOrder) {
-        const ProductionOrder = require("../models/ProductionOrder");
-        const productionOrder = await ProductionOrder.findById(
-          req.body.productionOrder
+      if (req.body.issueType === "PRODUCTION" && req.body.productionOrderId) {
+        const productionOrder = await ProductionOrder.findByPk(
+          req.body.productionOrderId
         );
         if (!productionOrder) {
           return errorResponse(
@@ -141,8 +316,6 @@ const create = asyncHandler(async (req, res) => {
             HTTP_STATUS.BAD_REQUEST
           );
         }
-        // Lưu ý: productionOrder.warehouse không còn bắt buộc vì có thể xuất từ nhiều kho
-        // Không cần kiểm tra warehouse trong lệnh sản xuất nữa
       }
     }
   }
@@ -150,7 +323,7 @@ const create = asyncHandler(async (req, res) => {
   // Validation: Mỗi phiếu xuất chỉ xuất cho một đối tượng nhận hàng
   if (req.body.issueType === "SALE") {
     // Xuất bán hàng - phải có agent hoặc receiver
-    if (!req.body.agent && !req.body.receiver) {
+    if (!req.body.agentId && !req.body.receiver) {
       return errorResponse(
         res,
         "Phiếu xuất bán hàng phải có đại lý hoặc thông tin người nhận",
@@ -171,21 +344,29 @@ const create = asyncHandler(async (req, res) => {
   // Chuẩn bị dữ liệu
   const issueData = {
     ...req.body,
-    createdBy: req.user.id,
+    createdById: req.user.id,
     status: req.body.status || GOODS_ISSUE_STATUS.DRAFT,
   };
 
-  // Xử lý các trường ObjectId rỗng
-  if (issueData.agent === "" || issueData.agent === null) {
-    delete issueData.agent;
+  // Xử lý các trường rỗng
+  if (issueData.agentId === "" || issueData.agentId === null) {
+    issueData.agentId = null;
+  }
+  if (issueData.productionOrderId === "" || issueData.productionOrderId === null) {
+    issueData.productionOrderId = null;
   }
 
   // Đảm bảo items có amount được tính
   if (issueData.items && issueData.items.length > 0) {
-    issueData.items = issueData.items.map((item) => ({
-      ...item,
-      amount: item.amount || item.quantity * item.price,
-    }));
+    issueData.items = issueData.items.map((item) => {
+      const productId = resolveProductId(item);
+      return {
+        ...item,
+        product: productId,
+        productId,
+        amount: item.amount || item.quantity * item.price,
+      };
+    });
     // Tính totalAmount và finalAmount nếu chưa có
     if (!issueData.totalAmount) {
       issueData.totalAmount = issueData.items.reduce(
@@ -211,17 +392,47 @@ const create = asyncHandler(async (req, res) => {
   // CHỈ cập nhật tồn kho khi status = COMPLETED (thủ kho đã thực hiện xuất)
   // Không cập nhật tồn kho khi tạo mới, chỉ khi thủ kho hoàn thành
 
-  const populated = await GoodsIssue.findById(issue._id)
-    .populate("warehouse", "name code type")
-    .populate("agent", "name code")
-    .populate("createdBy", "fullName username")
-    .populate("approvedBy", "fullName username")
-    .populate("keeper", "fullName username");
-  return createdResponse(res, populated);
+  const populated = await GoodsIssue.findByPk(issue.id, {
+    include: [
+      {
+        model: Warehouse,
+        as: "warehouse",
+        attributes: ["name", "code", "type"],
+      },
+      {
+        model: Agent,
+        as: "agent",
+        attributes: ["name", "code"],
+        required: false,
+      },
+      {
+        model: User,
+        as: "createdBy",
+        attributes: ["fullName", "username"],
+      },
+      {
+        model: User,
+        as: "approvedBy",
+        attributes: ["fullName", "username"],
+        required: false,
+      },
+      {
+        model: User,
+        as: "keeper",
+        attributes: ["fullName", "username"],
+        required: false,
+      },
+    ],
+  });
+  
+  const populatedData = populated.toJSON();
+  populatedData.items = await populateItemsProduct(populatedData.items);
+  
+  return createdResponse(res, populatedData);
 });
 
 const update = asyncHandler(async (req, res) => {
-  const oldIssue = await GoodsIssue.findById(req.params.id);
+  const oldIssue = await GoodsIssue.findByPk(req.params.id);
   if (!oldIssue) {
     return errorResponse(
       res,
@@ -230,41 +441,107 @@ const update = asyncHandler(async (req, res) => {
     );
   }
 
-  // Không cho phép chỉnh sửa khi đã hoàn thành
-  if (oldIssue.status === GOODS_ISSUE_STATUS.COMPLETED) {
+  // Chỉ Admin mới được chỉnh sửa khi đã hoàn thành
+  if (
+    oldIssue.status === GOODS_ISSUE_STATUS.COMPLETED &&
+    req.user.role !== USER_ROLES.ADMIN
+  ) {
     return errorResponse(
       res,
-      "Không thể chỉnh sửa phiếu xuất đã hoàn thành",
-      HTTP_STATUS.BAD_REQUEST
+      "Chỉ Admin mới có quyền chỉnh sửa phiếu xuất đã hoàn thành",
+      HTTP_STATUS.FORBIDDEN
     );
   }
 
-  const issue = await GoodsIssue.findByIdAndUpdate(req.params.id, req.body, {
-    new: true,
-    runValidators: true,
-  })
-    .populate("warehouse", "name code type")
-    .populate("agent", "name code")
-    .populate("createdBy", "fullName username")
-    .populate("approvedBy", "fullName username")
-    .populate("keeper", "fullName username");
+  // Chuẩn bị dữ liệu update
+  const updateData = { ...req.body };
+
+  // Đảm bảo items có amount được tính
+  if (updateData.items && updateData.items.length > 0) {
+    updateData.items = updateData.items.map((item) => ({
+      ...item,
+      amount: item.amount || item.quantity * item.price,
+    }));
+    // Tính totalAmount và finalAmount nếu chưa có
+    if (!updateData.totalAmount) {
+      updateData.totalAmount = updateData.items.reduce(
+        (sum, item) => sum + (item.amount || 0),
+        0
+      );
+    }
+    if (!updateData.discountAmount) {
+      updateData.discountAmount =
+        updateData.totalAmount * ((updateData.discount || 0) / 100);
+    }
+    if (!updateData.finalAmount) {
+      updateData.finalAmount = updateData.totalAmount - updateData.discountAmount;
+    }
+  }
+
+  await oldIssue.update(updateData);
+
+  const issue = await GoodsIssue.findByPk(oldIssue.id, {
+    include: [
+      {
+        model: Warehouse,
+        as: "warehouse",
+        attributes: ["name", "code", "type"],
+      },
+      {
+        model: Agent,
+        as: "agent",
+        attributes: ["name", "code"],
+        required: false,
+      },
+      {
+        model: User,
+        as: "createdBy",
+        attributes: ["fullName", "username"],
+      },
+      {
+        model: User,
+        as: "approvedBy",
+        attributes: ["fullName", "username"],
+        required: false,
+      },
+      {
+        model: User,
+        as: "keeper",
+        attributes: ["fullName", "username"],
+        required: false,
+      },
+    ],
+  });
 
   // CHỈ cập nhật tồn kho khi chuyển sang COMPLETED (thủ kho thực hiện)
   const wasCompleted = oldIssue.status === GOODS_ISSUE_STATUS.COMPLETED;
   const isNowCompleted = issue.status === GOODS_ISSUE_STATUS.COMPLETED;
 
   if (!wasCompleted && isNowCompleted) {
+    // Chuẩn hóa items để đảm bảo có productId trước khi xuất kho
+    const { items: normalizedItems, missing } = await normalizeIssueItemsProducts(issue);
+    if (missing.length > 0) {
+      const idxList = missing.map((i) => `#${i + 1}`).join(", ");
+      return errorResponse(
+        res,
+        `Dữ liệu phiếu xuất không hợp lệ: các mục ${idxList} thiếu mã sản phẩm hoặc sản phẩm không tồn tại`,
+        HTTP_STATUS.BAD_REQUEST
+      );
+    }
+
     // Kiểm tra tồn kho trước khi xuất
-    for (const item of issue.items) {
-      const product = await Product.findById(item.product);
+    for (let idx = 0; idx < normalizedItems.length; idx++) {
+      const item = normalizedItems[idx];
+      const productId = item.product || item.productId;
+      const product = await Product.findByPk(productId);
       if (!product) {
         return errorResponse(
           res,
-          `Không tìm thấy sản phẩm ${item.product}`,
-          HTTP_STATUS.NOT_FOUND
+          `Dữ liệu phiếu xuất không hợp lệ: mục #${idx + 1} thiếu mã sản phẩm hoặc sản phẩm không tồn tại`,
+          HTTP_STATUS.BAD_REQUEST
         );
       }
-      if (product.currentStock < item.quantity) {
+      if (parseFloat(product.currentStock) < parseFloat(item.quantity)) {
         return errorResponse(
           res,
           `Sản phẩm ${product.name} không đủ tồn kho. Tồn kho hiện tại: ${product.currentStock}, yêu cầu: ${item.quantity}`,
@@ -273,11 +550,11 @@ const update = asyncHandler(async (req, res) => {
       }
 
       const currentBalance = await InventoryCard.getCurrentBalance(
-        item.product,
-        issue.warehouse
+        productId,
+        issue.warehouseId
       );
 
-      if (currentBalance < item.quantity) {
+      if (currentBalance < parseFloat(item.quantity)) {
         return errorResponse(
           res,
           `Sản phẩm không đủ tồn kho trong thẻ kho. Tồn kho: ${currentBalance}, yêu cầu: ${item.quantity}`,
@@ -285,15 +562,15 @@ const update = asyncHandler(async (req, res) => {
         );
       }
 
-      const newBalance = currentBalance - item.quantity;
+      const newBalance = currentBalance - parseFloat(item.quantity);
 
       await InventoryCard.create({
-        product: item.product,
-        warehouse: issue.warehouse,
+        productId,
+        warehouseId: issue.warehouseId,
         transactionDate: issue.issueDate,
         transactionType: TRANSACTION_TYPES.ISSUE,
         referenceType: "GoodsIssue",
-        referenceId: issue._id,
+        referenceId: issue.id,
         referenceCode: issue.code,
         quantityIn: 0,
         quantityOut: item.quantity,
@@ -302,28 +579,29 @@ const update = asyncHandler(async (req, res) => {
         note: `Xuất kho ${
           issue.issueType === "SALE" ? "bán hàng" : "sản xuất"
         }`,
-        createdBy: req.user.id,
+        createdById: req.user.id,
       });
 
-      await Product.findByIdAndUpdate(item.product, {
-        $inc: { currentStock: -item.quantity },
+      await product.update({
+        currentStock: parseFloat(product.currentStock) - parseFloat(item.quantity),
       });
     }
 
     // Cập nhật keeper nếu chưa có
-    if (!issue.keeper) {
-      issue.keeper = req.user.id;
-      await issue.save();
+    if (!issue.keeperId) {
+      await issue.update({ keeperId: req.user.id });
     }
   }
 
-  return successResponse(res, issue);
+  const issueData = issue.toJSON();
+  issueData.items = await populateItemsProduct(issueData.items);
+
+  return successResponse(res, issueData);
 });
 
 // Duyệt phiếu xuất (Phân quyền theo loại phiếu xuất)
 const approve = asyncHandler(async (req, res) => {
-  const { USER_ROLES } = require("../config/constant");
-  const issue = await GoodsIssue.findById(req.params.id);
+  const issue = await GoodsIssue.findByPk(req.params.id);
   if (!issue) {
     return errorResponse(
       res,
@@ -344,10 +622,6 @@ const approve = asyncHandler(async (req, res) => {
   }
 
   // Phân quyền duyệt theo loại phiếu xuất
-  // - Phiếu xuất sản xuất (PRODUCTION): Chỉ DIRECTOR mới được duyệt
-  // - Phiếu xuất bán hàng (SALE): SALES hoặc DIRECTOR được duyệt
-  // - ADMIN có quyền quản trị nên có thể duyệt tất cả (nhưng nên để DIRECTOR/SALES duyệt theo nghiệp vụ)
-
   if (issue.issueType === "PRODUCTION") {
     // Phiếu xuất sản xuất - chỉ DIRECTOR hoặc ADMIN duyệt
     if (![USER_ROLES.DIRECTOR, USER_ROLES.ADMIN].includes(req.user.role)) {
@@ -359,25 +633,13 @@ const approve = asyncHandler(async (req, res) => {
     }
   } else if (issue.issueType === "SALE") {
     // Phiếu xuất bán hàng - MANAGER (quản lý kho thành phẩm), DIRECTOR, ADMIN duyệt
-    const Warehouse = require("../models/Warehouse");
-    const { WAREHOUSE_TYPES } = require("../config/constant");
-    
     let canApprove = [USER_ROLES.DIRECTOR, USER_ROLES.ADMIN].includes(req.user.role);
     
     // MANAGER chỉ được duyệt nếu là quản lý kho thành phẩm và phiếu thuộc kho đó
-    if (req.user.role === USER_ROLES.MANAGER && req.user.warehouse) {
-      const userWarehouse = await Warehouse.findById(req.user.warehouse);
+    if (req.user.role === USER_ROLES.MANAGER && req.user.warehouseId) {
+      const userWarehouse = await Warehouse.findByPk(req.user.warehouseId);
       if (userWarehouse && userWarehouse.type === WAREHOUSE_TYPES.THANH_PHAM) {
-        const issueWarehouseId = 
-          typeof issue.warehouse === "object" 
-            ? issue.warehouse._id 
-            : issue.warehouse;
-        const userWarehouseId = 
-          typeof req.user.warehouse === "object"
-            ? req.user.warehouse._id
-            : req.user.warehouse;
-        
-        if (issueWarehouseId && issueWarehouseId.toString() === userWarehouseId.toString()) {
+        if (issue.warehouseId === req.user.warehouseId) {
           canApprove = true;
         }
       }
@@ -392,17 +654,29 @@ const approve = asyncHandler(async (req, res) => {
     }
   }
 
+  // Chuẩn hóa items để đảm bảo có productId trước khi kiểm tồn và duyệt
+  const { items: normalizedItems, missing } = await normalizeIssueItemsProducts(issue);
+  if (missing.length > 0) {
+    const idxList = missing.map((i) => `#${i + 1}`).join(", ");
+    return errorResponse(
+      res,
+      `Dữ liệu phiếu xuất không hợp lệ: các mục ${idxList} thiếu mã sản phẩm hoặc sản phẩm không tồn tại`,
+      HTTP_STATUS.BAD_REQUEST
+    );
+  }
+
   // Kiểm tra tồn kho trước khi duyệt
-  for (const item of issue.items) {
-    const product = await Product.findById(item.product);
+  for (let idx = 0; idx < normalizedItems.length; idx++) {
+    const item = normalizedItems[idx];
+    const product = await Product.findByPk(item.product);
     if (!product) {
       return errorResponse(
         res,
-        `Không tìm thấy sản phẩm ${item.product}`,
-        HTTP_STATUS.NOT_FOUND
+        `Dữ liệu phiếu xuất không hợp lệ: mục #${idx + 1} thiếu mã sản phẩm hoặc sản phẩm không tồn tại`,
+        HTTP_STATUS.BAD_REQUEST
       );
     }
-    if (product.currentStock < item.quantity) {
+    if (parseFloat(product.currentStock) < parseFloat(item.quantity)) {
       return errorResponse(
         res,
         `Sản phẩm ${product.name} không đủ tồn kho. Tồn kho hiện tại: ${product.currentStock}, yêu cầu: ${item.quantity}`,
@@ -411,26 +685,54 @@ const approve = asyncHandler(async (req, res) => {
     }
   }
 
-  issue.status = GOODS_ISSUE_STATUS.APPROVED || GOODS_ISSUE_STATUS.IN_PROGRESS;
-  issue.approvedBy = req.user.id;
-  issue.approvedDate = new Date();
-  await issue.save();
+  await issue.update({
+    status: GOODS_ISSUE_STATUS.APPROVED,
+    approvedById: req.user.id,
+    approvedDate: new Date(),
+  });
 
-  const populated = await GoodsIssue.findById(issue._id)
-    .populate("warehouse", "name code type")
-    .populate("agent", "name code")
-    .populate("createdBy", "fullName username")
-    .populate("approvedBy", "fullName username")
-    .populate("keeper", "fullName username");
+  const populated = await GoodsIssue.findByPk(issue.id, {
+    include: [
+      {
+        model: Warehouse,
+        as: "warehouse",
+        attributes: ["name", "code", "type"],
+      },
+      {
+        model: Agent,
+        as: "agent",
+        attributes: ["name", "code"],
+        required: false,
+      },
+      {
+        model: User,
+        as: "createdBy",
+        attributes: ["fullName", "username"],
+      },
+      {
+        model: User,
+        as: "approvedBy",
+        attributes: ["fullName", "username"],
+        required: false,
+      },
+      {
+        model: User,
+        as: "keeper",
+        attributes: ["fullName", "username"],
+        required: false,
+      },
+    ],
+  });
+  
+  const populatedData = populated.toJSON();
+  populatedData.items = await populateItemsProduct(populatedData.items);
 
-  return successResponse(res, populated, "Duyệt phiếu xuất thành công");
+  return successResponse(res, populatedData, "Duyệt phiếu xuất thành công");
 });
 
 // Hoàn thành phiếu xuất (Keeper thực hiện xuất kho)
 const complete = asyncHandler(async (req, res) => {
-  const { USER_ROLES } = require("../config/constant");
-  const Warehouse = require("../models/Warehouse");
-  const issue = await GoodsIssue.findById(req.params.id);
+  const issue = await GoodsIssue.findByPk(req.params.id);
   if (!issue) {
     return errorResponse(
       res,
@@ -450,6 +752,17 @@ const complete = asyncHandler(async (req, res) => {
     );
   }
 
+  // Chuẩn hóa items, đảm bảo có productId trước khi xuất kho
+  const { items: normalizedItems, missing } = await normalizeIssueItemsProducts(issue);
+  if (missing.length > 0) {
+    const idxList = missing.map((i) => `#${i + 1}`).join(", ");
+    return errorResponse(
+      res,
+      `Dữ liệu phiếu xuất không hợp lệ: các mục ${idxList} thiếu mã sản phẩm hoặc sản phẩm không tồn tại`,
+      HTTP_STATUS.BAD_REQUEST
+    );
+  }
+
   // Chỉ WAREHOUSE_KEEPER hoặc ADMIN mới có quyền hoàn thành phiếu xuất
   if (
     ![USER_ROLES.WAREHOUSE_KEEPER, USER_ROLES.ADMIN].includes(req.user.role)
@@ -462,10 +775,10 @@ const complete = asyncHandler(async (req, res) => {
   }
 
   // Kiểm tra thủ kho có phải là thủ kho của kho này không
-  const warehouse = await Warehouse.findById(issue.warehouse);
-  if (warehouse && warehouse.keeper) {
+  const warehouse = await Warehouse.findByPk(issue.warehouseId);
+  if (warehouse && warehouse.keeperId) {
     if (
-      warehouse.keeper.toString() !== req.user.id.toString() &&
+      warehouse.keeperId !== req.user.id &&
       req.user.role !== USER_ROLES.ADMIN
     ) {
       return errorResponse(
@@ -477,16 +790,31 @@ const complete = asyncHandler(async (req, res) => {
   }
 
   // Kiểm tra tồn kho trước khi xuất
-  for (const item of issue.items) {
-    const product = await Product.findById(item.product);
+  for (const item of normalizedItems) {
+    let productId = item.product || item.productId;
+
+    // Chuẩn hóa productId về integer nếu có thể
+    if (productId && typeof productId === "object") {
+      productId = productId.id || productId._id || productId.productId;
+    }
+    const parsedProductId = parseInt(productId);
+    if (isNaN(parsedProductId)) {
+      return errorResponse(
+        res,
+        `Dữ liệu phiếu xuất không hợp lệ: thiếu mã sản phẩm ở một mục`,
+        HTTP_STATUS.BAD_REQUEST
+      );
+    }
+
+    const product = await Product.findByPk(parsedProductId);
     if (!product) {
       return errorResponse(
         res,
-        `Không tìm thấy sản phẩm ${item.product}`,
+        `Không tìm thấy sản phẩm ${parsedProductId}`,
         HTTP_STATUS.NOT_FOUND
       );
     }
-    if (product.currentStock < item.quantity) {
+    if (parseFloat(product.currentStock) < parseFloat(item.quantity)) {
       return errorResponse(
         res,
         `Sản phẩm ${product.name} không đủ tồn kho. Tồn kho hiện tại: ${product.currentStock}, yêu cầu: ${item.quantity}`,
@@ -495,11 +823,11 @@ const complete = asyncHandler(async (req, res) => {
     }
 
     const currentBalance = await InventoryCard.getCurrentBalance(
-      item.product,
-      issue.warehouse
+      parsedProductId,
+      issue.warehouseId
     );
 
-    if (currentBalance < item.quantity) {
+    if (currentBalance < parseFloat(item.quantity)) {
       return errorResponse(
         res,
         `Sản phẩm không đủ tồn kho trong thẻ kho. Tồn kho: ${currentBalance}, yêu cầu: ${item.quantity}`,
@@ -507,45 +835,75 @@ const complete = asyncHandler(async (req, res) => {
       );
     }
 
-    const newBalance = currentBalance - item.quantity;
+    const newBalance = currentBalance - parseFloat(item.quantity);
 
     await InventoryCard.create({
-      product: item.product,
-      warehouse: issue.warehouse,
+      productId: parsedProductId,
+      warehouseId: issue.warehouseId,
       transactionDate: issue.issueDate,
       transactionType: TRANSACTION_TYPES.ISSUE,
       referenceType: "GoodsIssue",
-      referenceId: issue._id,
+      referenceId: issue.id,
       referenceCode: issue.code,
       quantityIn: 0,
       quantityOut: item.quantity,
       balance: newBalance,
       price: item.price,
       note: `Xuất kho ${issue.issueType === "SALE" ? "bán hàng" : "sản xuất"}`,
-      createdBy: req.user.id,
+      createdById: req.user.id,
     });
 
-    await Product.findByIdAndUpdate(item.product, {
-      $inc: { currentStock: -item.quantity },
+    await product.update({
+      currentStock: parseFloat(product.currentStock) - parseFloat(item.quantity),
     });
   }
 
-  issue.status = GOODS_ISSUE_STATUS.COMPLETED;
-  issue.keeper = req.user.id;
-  await issue.save();
+  await issue.update({
+    status: GOODS_ISSUE_STATUS.COMPLETED,
+    keeperId: req.user.id,
+  });
 
-  const populated = await GoodsIssue.findById(issue._id)
-    .populate("warehouse", "name code type")
-    .populate("agent", "name code")
-    .populate("createdBy", "fullName username")
-    .populate("approvedBy", "fullName username")
-    .populate("keeper", "fullName username");
+  const populated = await GoodsIssue.findByPk(issue.id, {
+    include: [
+      {
+        model: Warehouse,
+        as: "warehouse",
+        attributes: ["name", "code", "type"],
+      },
+      {
+        model: Agent,
+        as: "agent",
+        attributes: ["name", "code"],
+        required: false,
+      },
+      {
+        model: User,
+        as: "createdBy",
+        attributes: ["fullName", "username"],
+      },
+      {
+        model: User,
+        as: "approvedBy",
+        attributes: ["fullName", "username"],
+        required: false,
+      },
+      {
+        model: User,
+        as: "keeper",
+        attributes: ["fullName", "username"],
+        required: false,
+      },
+    ],
+  });
+  
+  const populatedData = populated.toJSON();
+  populatedData.items = await populateItemsProduct(populatedData.items);
 
-  return successResponse(res, populated, "Hoàn thành phiếu xuất thành công");
+  return successResponse(res, populatedData, "Hoàn thành phiếu xuất thành công");
 });
 
 const deleteIssue = asyncHandler(async (req, res) => {
-  const issue = await GoodsIssue.findById(req.params.id);
+  const issue = await GoodsIssue.findByPk(req.params.id);
   if (!issue) {
     return errorResponse(
       res,
@@ -557,20 +915,25 @@ const deleteIssue = asyncHandler(async (req, res) => {
   // Nếu phiếu đã hoàn thành (COMPLETED), cần trả tồn kho về
   if (issue.status === GOODS_ISSUE_STATUS.COMPLETED) {
     // Xóa các InventoryCard liên quan
-    await InventoryCard.deleteMany({
-      referenceType: "GoodsIssue",
-      referenceId: issue._id,
+    await InventoryCard.destroy({
+      where: {
+        referenceType: "GoodsIssue",
+        referenceId: issue.id,
+      },
     });
 
     // Trả tồn kho về: tăng số lượng đã giảm khi xuất
     for (const item of issue.items) {
-      await Product.findByIdAndUpdate(item.product, {
-        $inc: { currentStock: item.quantity },
-      });
+      const product = await Product.findByPk(item.product || item.productId);
+      if (product) {
+        await product.update({
+          currentStock: parseFloat(product.currentStock) + parseFloat(item.quantity),
+        });
+      }
     }
   }
 
-  await issue.deleteOne();
+  await issue.destroy();
   return successResponse(res, null, "Xóa phiếu xuất thành công");
 });
 

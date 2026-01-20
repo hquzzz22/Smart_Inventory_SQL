@@ -1,4 +1,5 @@
-const Agent = require("../models/Agent");
+const { Agent } = require("../models");
+const { Op } = require("sequelize");
 const {
   successResponse,
   errorResponse,
@@ -9,30 +10,33 @@ const { asyncHandler } = require("../middleware/errorHandler");
 
 const getAll = asyncHandler(async (req, res) => {
   const { page = 1, limit = 10, search } = req.query;
-  const query = {};
+  const where = {};
+  
   if (search) {
-    query.$or = [
-      { code: { $regex: search, $options: "i" } },
-      { name: { $regex: search, $options: "i" } },
+    where[Op.or] = [
+      { code: { [Op.like]: `%${search}%` } },
+      { name: { [Op.like]: `%${search}%` } },
     ];
   }
 
-  const agents = await Agent.find(query)
-    .limit(limit * 1)
-    .skip((page - 1) * limit)
-    .sort({ createdAt: -1 });
+  const offset = (page - 1) * limit;
+  const { count, rows: agents } = await Agent.findAndCountAll({
+    where,
+    limit: parseInt(limit),
+    offset: parseInt(offset),
+    order: [["createdAt", "DESC"]],
+  });
 
-  const total = await Agent.countDocuments(query);
   return successResponse(res, {
     agents,
-    totalPages: Math.ceil(total / limit),
-    currentPage: page,
-    total,
+    totalPages: Math.ceil(count / limit),
+    currentPage: parseInt(page),
+    total: count,
   });
 });
 
 const getById = asyncHandler(async (req, res) => {
-  const agent = await Agent.findById(req.params.id);
+  const agent = await Agent.findByPk(req.params.id);
   if (!agent) {
     return errorResponse(res, "Không tìm thấy đại lý", HTTP_STATUS.NOT_FOUND);
   }
@@ -45,22 +49,21 @@ const create = asyncHandler(async (req, res) => {
 });
 
 const update = asyncHandler(async (req, res) => {
-  const agent = await Agent.findByIdAndUpdate(req.params.id, req.body, {
-    new: true,
-    runValidators: true,
-  });
+  const agent = await Agent.findByPk(req.params.id);
   if (!agent) {
     return errorResponse(res, "Không tìm thấy đại lý", HTTP_STATUS.NOT_FOUND);
   }
+
+  await agent.update(req.body);
   return successResponse(res, agent);
 });
 
 const deleteAgent = asyncHandler(async (req, res) => {
-  const agent = await Agent.findById(req.params.id);
+  const agent = await Agent.findByPk(req.params.id);
   if (!agent) {
     return errorResponse(res, "Không tìm thấy đại lý", HTTP_STATUS.NOT_FOUND);
   }
-  await agent.deleteOne();
+  await agent.destroy();
   return successResponse(res, null, "Xóa đại lý thành công");
 });
 

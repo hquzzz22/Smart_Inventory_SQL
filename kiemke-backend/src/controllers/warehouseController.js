@@ -1,4 +1,5 @@
-const Warehouse = require("../models/Warehouse");
+const { Warehouse } = require("../models");
+const { Op } = require("sequelize");
 const {
   successResponse,
   errorResponse,
@@ -9,32 +10,34 @@ const { asyncHandler } = require("../middleware/errorHandler");
 
 const getAll = asyncHandler(async (req, res) => {
   const { page = 1, limit = 10, search, type } = req.query;
-  const query = {};
+  const where = {};
 
   if (search) {
-    query.$or = [
-      { code: { $regex: search, $options: "i" } },
-      { name: { $regex: search, $options: "i" } },
+    where[Op.or] = [
+      { code: { [Op.like]: `%${search}%` } },
+      { name: { [Op.like]: `%${search}%` } },
     ];
   }
-  if (type) query.type = type;
+  if (type) where.type = type;
 
-  const warehouses = await Warehouse.find(query)
-    .limit(limit * 1)
-    .skip((page - 1) * limit)
-    .sort({ createdAt: -1 });
+  const offset = (page - 1) * limit;
+  const { count, rows: warehouses } = await Warehouse.findAndCountAll({
+    where,
+    limit: parseInt(limit),
+    offset: parseInt(offset),
+    order: [["createdAt", "DESC"]],
+  });
 
-  const total = await Warehouse.countDocuments(query);
   return successResponse(res, {
     warehouses,
-    totalPages: Math.ceil(total / limit),
-    currentPage: page,
-    total,
+    totalPages: Math.ceil(count / limit),
+    currentPage: parseInt(page),
+    total: count,
   });
 });
 
 const getById = asyncHandler(async (req, res) => {
-  const warehouse = await Warehouse.findById(req.params.id);
+  const warehouse = await Warehouse.findByPk(req.params.id);
   if (!warehouse) {
     return errorResponse(res, "Không tìm thấy kho", HTTP_STATUS.NOT_FOUND);
   }
@@ -47,22 +50,21 @@ const create = asyncHandler(async (req, res) => {
 });
 
 const update = asyncHandler(async (req, res) => {
-  const warehouse = await Warehouse.findByIdAndUpdate(req.params.id, req.body, {
-    new: true,
-    runValidators: true,
-  });
+  const warehouse = await Warehouse.findByPk(req.params.id);
   if (!warehouse) {
     return errorResponse(res, "Không tìm thấy kho", HTTP_STATUS.NOT_FOUND);
   }
+
+  await warehouse.update(req.body);
   return successResponse(res, warehouse);
 });
 
 const deleteWarehouse = asyncHandler(async (req, res) => {
-  const warehouse = await Warehouse.findById(req.params.id);
+  const warehouse = await Warehouse.findByPk(req.params.id);
   if (!warehouse) {
     return errorResponse(res, "Không tìm thấy kho", HTTP_STATUS.NOT_FOUND);
   }
-  await warehouse.deleteOne();
+  await warehouse.destroy();
   return successResponse(res, null, "Xóa kho thành công");
 });
 

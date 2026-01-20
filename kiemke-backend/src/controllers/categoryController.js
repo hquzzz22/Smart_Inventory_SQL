@@ -1,4 +1,5 @@
-const Category = require("../models/Category");
+const { Category } = require("../models");
+const { Op } = require("sequelize");
 const {
   successResponse,
   errorResponse,
@@ -9,30 +10,33 @@ const { asyncHandler } = require("../middleware/errorHandler");
 
 const getAll = asyncHandler(async (req, res) => {
   const { page = 1, limit = 10, search } = req.query;
-  const query = {};
+  const where = {};
+  
   if (search) {
-    query.$or = [
-      { code: { $regex: search, $options: "i" } },
-      { name: { $regex: search, $options: "i" } },
+    where[Op.or] = [
+      { code: { [Op.like]: `%${search}%` } },
+      { name: { [Op.like]: `%${search}%` } },
     ];
   }
 
-  const categories = await Category.find(query)
-    .limit(limit * 1)
-    .skip((page - 1) * limit)
-    .sort({ createdAt: -1 });
+  const offset = (page - 1) * limit;
+  const { count, rows: categories } = await Category.findAndCountAll({
+    where,
+    limit: parseInt(limit),
+    offset: parseInt(offset),
+    order: [["createdAt", "DESC"]],
+  });
 
-  const total = await Category.countDocuments(query);
   return successResponse(res, {
     categories,
-    totalPages: Math.ceil(total / limit),
-    currentPage: page,
-    total,
+    totalPages: Math.ceil(count / limit),
+    currentPage: parseInt(page),
+    total: count,
   });
 });
 
 const getById = asyncHandler(async (req, res) => {
-  const category = await Category.findById(req.params.id);
+  const category = await Category.findByPk(req.params.id);
   if (!category) {
     return errorResponse(res, "Không tìm thấy danh mục", HTTP_STATUS.NOT_FOUND);
   }
@@ -45,22 +49,21 @@ const create = asyncHandler(async (req, res) => {
 });
 
 const update = asyncHandler(async (req, res) => {
-  const category = await Category.findByIdAndUpdate(req.params.id, req.body, {
-    new: true,
-    runValidators: true,
-  });
+  const category = await Category.findByPk(req.params.id);
   if (!category) {
     return errorResponse(res, "Không tìm thấy danh mục", HTTP_STATUS.NOT_FOUND);
   }
+
+  await category.update(req.body);
   return successResponse(res, category);
 });
 
 const deleteCategory = asyncHandler(async (req, res) => {
-  const category = await Category.findById(req.params.id);
+  const category = await Category.findByPk(req.params.id);
   if (!category) {
     return errorResponse(res, "Không tìm thấy danh mục", HTTP_STATUS.NOT_FOUND);
   }
-  await category.deleteOne();
+  await category.destroy();
   return successResponse(res, null, "Xóa danh mục thành công");
 });
 

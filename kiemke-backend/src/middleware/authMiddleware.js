@@ -1,5 +1,5 @@
 const jwt = require("jsonwebtoken");
-const User = require("../models/User");
+const { User } = require("../models");
 const { HTTP_STATUS, ERROR_MESSAGES } = require("../config/constant");
 
 // Middleware xác thực JWT token
@@ -28,7 +28,9 @@ const protect = async (req, res, next) => {
       const decoded = jwt.verify(token, process.env.JWT_SECRET);
 
       // Tìm user và gán vào req
-      const user = await User.findById(decoded.id).select("-password");
+      const user = await User.findByPk(decoded.id, {
+        attributes: { exclude: ["password", "refreshToken"] },
+      });
 
       if (!user) {
         return res.status(HTTP_STATUS.UNAUTHORIZED).json({
@@ -81,7 +83,9 @@ const optionalAuth = async (req, res, next) => {
 
       try {
         const decoded = jwt.verify(token, process.env.JWT_SECRET);
-        const user = await User.findById(decoded.id).select("-password");
+        const user = await User.findByPk(decoded.id, {
+          attributes: { exclude: ["password", "refreshToken"] },
+        });
 
         if (user && user.isActive) {
           req.user = user;

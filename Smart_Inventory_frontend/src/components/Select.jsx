@@ -8,6 +8,7 @@ export default function Select({
   error,
   required = false,
   disabled = false,
+  helperText,
   className = "",
   ...props
 }) {
@@ -47,6 +48,9 @@ export default function Select({
       </select>
       {error && (
         <p className="mt-1 text-sm text-red-600">{error}</p>
+      )}
+      {helperText && !error && (
+        <p className="mt-1 text-sm text-gray-500">{helperText}</p>
       )}
     </div>
   );

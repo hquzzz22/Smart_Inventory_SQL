@@ -1,6 +1,5 @@
-const InventoryCard = require("../models/InventoryCard");
-const Product = require("../models/Product");
-const Warehouse = require("../models/Warehouse");
+const { InventoryCard, Product, Warehouse } = require("../models");
+const { Op } = require("sequelize");
 const {
   successResponse,
   errorResponse,
@@ -36,7 +35,7 @@ const getInventoryMovementReport = asyncHandler(async (req, res) => {
   // Get warehouse info if specified
   let warehouseInfo = null;
   if (warehouse) {
-    warehouseInfo = await Warehouse.findById(warehouse);
+    warehouseInfo = await Warehouse.findByPk(warehouse);
     if (!warehouseInfo) {
       return errorResponse(
         res,
@@ -48,23 +47,36 @@ const getInventoryMovementReport = asyncHandler(async (req, res) => {
 
   // Get all products that have transactions in the warehouse
   // First, get distinct products from InventoryCard
-  const inventoryQuery = {
-    transactionDate: { $lte: end },
+  const inventoryWhere = {
+    transactionDate: { [Op.lte]: end },
   };
   if (warehouse) {
-    inventoryQuery.warehouse = warehouse;
+    inventoryWhere.warehouseId = warehouse;
   }
 
-  const distinctProducts = await InventoryCard.distinct("product", inventoryQuery);
+  const { sequelize } = require("../config/database");
+  const distinctProductsResult = await InventoryCard.findAll({
+    where: inventoryWhere,
+    attributes: [[sequelize.fn("DISTINCT", sequelize.col("productId")), "productId"]],
+    raw: true,
+  });
+  
+  const distinctProductIds = distinctProductsResult
+    .map((r) => r.productId)
+    .filter(Boolean);
   
   // If no products found, try to get all products
   let products = [];
-  if (distinctProducts.length > 0) {
-    products = await Product.find({ _id: { $in: distinctProducts } })
-      .sort({ code: 1 });
+  if (distinctProductIds.length > 0) {
+    products = await Product.findAll({
+      where: { id: { [Op.in]: distinctProductIds } },
+      order: [["code", "ASC"]],
+    });
   } else {
     // If no transactions, get all products (for new warehouses)
-    products = await Product.find().sort({ code: 1 });
+    products = await Product.findAll({
+      order: [["code", "ASC"]],
+    });
   }
 
   if (products.length === 0) {
@@ -96,10 +108,7 @@ const getInventoryMovementReport = asyncHandler(async (req, res) => {
         productWarehouseId = warehouse;
       } else {
         // Otherwise, use product's warehouse
-        productWarehouseId = 
-          typeof product.warehouse === "object" 
-            ? product.warehouse._id 
-            : product.warehouse;
+        productWarehouseId = product.warehouseId;
       }
       
       if (!productWarehouseId) {
@@ -109,30 +118,35 @@ const getInventoryMovementReport = asyncHandler(async (req, res) => {
 
       // Get opening stock (balance before startDate)
       const openingTransaction = await InventoryCard.findOne({
-        product: product._id,
-        warehouse: productWarehouseId,
-        transactionDate: { $lt: start },
-      })
-        .sort({ transactionDate: -1, createdAt: -1 });
+        where: {
+          productId: product.id,
+          warehouseId: productWarehouseId,
+          transactionDate: { [Op.lt]: start },
+        },
+        order: [["transactionDate", "DESC"], ["createdAt", "DESC"]],
+      });
 
       const openingStock = openingTransaction
-        ? openingTransaction.balance
+        ? parseFloat(openingTransaction.balance)
         : 0;
 
       // Get transactions in period
-      const periodTransactions = await InventoryCard.find({
-        product: product._id,
-        warehouse: productWarehouseId,
-        transactionDate: { $gte: start, $lte: end },
-      }).sort({ transactionDate: 1, createdAt: 1 });
+      const periodTransactions = await InventoryCard.findAll({
+        where: {
+          productId: product.id,
+          warehouseId: productWarehouseId,
+          transactionDate: { [Op.between]: [start, end] },
+        },
+        order: [["transactionDate", "ASC"], ["createdAt", "ASC"]],
+      });
 
       // Calculate totals
       const totalReceipt = periodTransactions.reduce(
-        (sum, trans) => sum + (trans.quantityIn || 0),
+        (sum, trans) => sum + parseFloat(trans.quantityIn || 0),
         0
       );
       const totalIssue = periodTransactions.reduce(
-        (sum, trans) => sum + (trans.quantityOut || 0),
+        (sum, trans) => sum + parseFloat(trans.quantityOut || 0),
         0
       );
       const closingStock = openingStock + totalReceipt - totalIssue;
@@ -140,18 +154,18 @@ const getInventoryMovementReport = asyncHandler(async (req, res) => {
       // Get warehouse info
       let whInfo = warehouseInfo;
       if (!whInfo && productWarehouseId) {
-        whInfo = await Warehouse.findById(productWarehouseId);
+        whInfo = await Warehouse.findByPk(productWarehouseId);
       }
 
       return {
         product: {
-          _id: product._id,
+          id: product.id,
           code: product.code,
           name: product.name,
           unit: product.unit,
         },
         warehouse: whInfo ? {
-          _id: whInfo._id,
+          id: whInfo.id,
           code: whInfo.code,
           name: whInfo.name,
         } : null,
@@ -165,7 +179,7 @@ const getInventoryMovementReport = asyncHandler(async (req, res) => {
   );
 
   // Filter out null results
-  const filteredReportData = reportData.filter(item => item !== null);
+  const filteredReportData = reportData.filter((item) => item !== null);
 
   // Calculate summary
   const summary = {
@@ -195,20 +209,26 @@ const getInventoryMovementReport = asyncHandler(async (req, res) => {
       endDate: end,
       period: period || "CUSTOM",
     },
-    warehouse: warehouseInfo ? {
-      _id: warehouseInfo._id,
-      code: warehouseInfo.code,
-      name: warehouseInfo.name,
-    } : null,
+    warehouse: warehouseInfo
+      ? {
+          id: warehouseInfo.id,
+          code: warehouseInfo.code,
+          name: warehouseInfo.name,
+        }
+      : null,
     summary,
   });
 });
 
 // Lấy danh sách kho để filter
 const getWarehousesForReport = asyncHandler(async (req, res) => {
-  const warehouses = await Warehouse.find({ isActive: { $ne: false } })
-    .select("code name type")
-    .sort({ code: 1 });
+  const warehouses = await Warehouse.findAll({
+    where: {
+      isActive: { [Op.ne]: false },
+    },
+    attributes: ["code", "name", "type"],
+    order: [["code", "ASC"]],
+  });
 
   return successResponse(res, warehouses);
 });
@@ -217,4 +237,3 @@ module.exports = {
   getInventoryMovementReport,
   getWarehousesForReport,
 };
-

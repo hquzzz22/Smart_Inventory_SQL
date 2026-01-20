@@ -14,7 +14,6 @@ export default function GoodsReceipts() {
   const { user } = useAuth();
   const [receipts, setReceipts] = useState([]);
   const [warehouses, setWarehouses] = useState([]);
-  const [allWarehouses, setAllWarehouses] = useState([]);
   const [suppliers, setSuppliers] = useState([]);
   const [workshops, setWorkshops] = useState([]);
   const [products, setProducts] = useState([]);
@@ -51,6 +50,20 @@ export default function GoodsReceipts() {
   });
   const [printingReceipt, setPrintingReceipt] = useState(null);
   
+  // Normalize items to always return an array
+  const normalizeItems = (items) => {
+    if (Array.isArray(items)) return items;
+    if (typeof items === "string") {
+      try {
+        const parsed = JSON.parse(items);
+        return Array.isArray(parsed) ? parsed : [];
+      } catch {
+        return [];
+      }
+    }
+    return [];
+  };
+  
   const handlePrintReceipt = async (receipt) => {
     try {
       // Fetch full receipt data with populated product info
@@ -65,6 +78,7 @@ export default function GoodsReceipts() {
 
   useEffect(() => {
     fetchData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const fetchData = async () => {
@@ -99,13 +113,27 @@ export default function GoodsReceipts() {
           const userWarehouseId = 
             typeof user.warehouse === "string" 
               ? user.warehouse 
-              : user.warehouse._id || user.warehouse;
+              : (user.warehouse._id ?? user.warehouse.id ?? user.warehouse);
+          
+          // Chuẩn hóa userWarehouseId thành string để so sánh
+          const normalizedUserWarehouseId = String(userWarehouseId);
+          
           allReceipts = allReceipts.filter((receipt) => {
-            const receiptWarehouseId = 
-              typeof receipt.warehouse === "string"
-                ? receipt.warehouse
-                : receipt.warehouse?._id || receipt.warehouse;
-            return receiptWarehouseId === userWarehouseId;
+            // Lấy warehouseId từ receipt (có thể là object hoặc ID trực tiếp)
+            let receiptWarehouseId = receipt.warehouseId;
+            
+            // Nếu không có warehouseId, thử lấy từ warehouse object
+            if (!receiptWarehouseId && receipt.warehouse) {
+              receiptWarehouseId = 
+                typeof receipt.warehouse === "string"
+                  ? receipt.warehouse
+                  : (receipt.warehouse._id ?? receipt.warehouse.id ?? receipt.warehouse);
+            }
+            
+            // Chuẩn hóa receiptWarehouseId thành string để so sánh
+            const normalizedReceiptWarehouseId = String(receiptWarehouseId);
+            
+            return normalizedReceiptWarehouseId === normalizedUserWarehouseId;
           });
         } else {
           // Nếu user không có kho được gán, không hiển thị phiếu nào
@@ -118,7 +146,6 @@ export default function GoodsReceipts() {
 
       const warehousesData = warehousesRes.data?.data;
       const allWarehousesList = warehousesData?.warehouses || warehousesData || [];
-      setAllWarehouses(allWarehousesList);
       // Filter warehouses theo quyền người dùng
       const filtered = getFilteredWarehouses(allWarehousesList, user);
       setWarehouses(filtered);
@@ -165,19 +192,34 @@ export default function GoodsReceipts() {
   const handleOpenModal = (receipt = null) => {
     if (receipt) {
       setEditingReceipt(receipt);
+      const receiptWarehouseId = receipt.warehouse?._id || receipt.warehouse?.id || receipt.warehouse || "";
+      const receiptWarehouse = warehouses.find((w) => String(w._id ?? w.id) === String(receiptWarehouseId));
+      // Tự động xác định sourceType dựa trên warehouse type
+      let autoSourceType = receipt.sourceType || "SUPPLIER";
+      const isReceiptFinishedProductWarehouse = receiptWarehouse?.type === "THANH_PHAM";
+      if (receiptWarehouse) {
+        if (isReceiptFinishedProductWarehouse) {
+          autoSourceType = "WORKSHOP";
+        } else {
+          autoSourceType = "SUPPLIER";
+        }
+      }
+      
+      const editWarehouseId = receiptWarehouseId ? String(receiptWarehouseId) : "";
+      console.log("Edit warehouse ID:", editWarehouseId, "Receipt warehouse:", receiptWarehouseId);
+      
       setFormData({
         code: receipt.code || "",
-        warehouse: receipt.warehouse?._id || receipt.warehouse || "",
+        warehouse: editWarehouseId, // Đảm bảo là string
         receiptDate: receipt.receiptDate
           ? new Date(receipt.receiptDate).toISOString().split("T")[0]
           : new Date().toISOString().split("T")[0],
-        sourceType: receipt.sourceType || "SUPPLIER",
-        supplier: receipt.supplier?._id || receipt.supplier || "",
-        workshop: receipt.workshop?._id || receipt.workshop || "",
-        purchaseOrder:
-          receipt.purchaseOrder?._id || receipt.purchaseOrder || "",
-        productionOrder:
-          receipt.productionOrder?._id || receipt.productionOrder || "",
+        sourceType: autoSourceType,
+        // Nếu kho là thành phẩm → chỉ lấy workshop và productionOrder, xóa supplier và purchaseOrder
+        supplier: isReceiptFinishedProductWarehouse ? "" : (receipt.supplier?._id || receipt.supplier?.id || receipt.supplier || ""),
+        workshop: isReceiptFinishedProductWarehouse ? (receipt.workshop?._id || receipt.workshop?.id || receipt.workshop || "") : "",
+        purchaseOrder: isReceiptFinishedProductWarehouse ? "" : (receipt.purchaseOrder?._id || receipt.purchaseOrder?.id || receipt.purchaseOrder || ""),
+        productionOrder: isReceiptFinishedProductWarehouse ? (receipt.productionOrder?._id || receipt.productionOrder?.id || receipt.productionOrder || "") : "",
         deliveryPerson: receipt.deliveryPerson || "",
         deliveryUnit: receipt.deliveryUnit || "",
         contractNumber: receipt.contractNumber || "",
@@ -186,19 +228,29 @@ export default function GoodsReceipts() {
         factoryInspectionDate: receipt.factoryInspectionDate
           ? new Date(receipt.factoryInspectionDate).toISOString().split("T")[0]
           : "",
-        items: receipt.items || [],
+        items: normalizeItems(receipt.items),
         status: receipt.status || "DRAFT",
         note: receipt.note || "",
       });
     } else {
       setEditingReceipt(null);
       // Tự động chọn kho nếu user chỉ có 1 kho
-      const autoWarehouse = warehouses.length === 1 ? warehouses[0]._id : "";
+      const autoWarehouse = warehouses.length === 1 ? (warehouses[0]._id ?? warehouses[0].id) : "";
+      const autoWarehouseObj = warehouses.find((w) => String(w._id ?? w.id) === String(autoWarehouse));
+      // Tự động xác định sourceType dựa trên warehouse type
+      let autoSourceType = "SUPPLIER";
+      if (autoWarehouseObj && autoWarehouseObj.type === "THANH_PHAM") {
+        autoSourceType = "WORKSHOP";
+      }
+      
+      const initialWarehouse = autoWarehouse ? String(autoWarehouse) : "";
+      console.log("Initial warehouse:", initialWarehouse, "Auto warehouse:", autoWarehouse);
+      
       setFormData({
         code: "",
-        warehouse: autoWarehouse,
+        warehouse: initialWarehouse, // Đảm bảo là string
         receiptDate: new Date().toISOString().split("T")[0],
-        sourceType: "SUPPLIER",
+        sourceType: autoSourceType,
         supplier: "",
         workshop: "",
         purchaseOrder: "",
@@ -245,6 +297,7 @@ export default function GoodsReceipts() {
   };
 
   const handleAddItem = () => {
+    const currentItems = normalizeItems(formData.items);
     if (
       !selectedProduct.product ||
       !selectedProduct.quantity ||
@@ -254,19 +307,33 @@ export default function GoodsReceipts() {
       return;
     }
 
-    const product = filteredProducts.find((p) => p._id === selectedProduct.product);
-    if (!product) return;
+    // Tìm product bằng cách so sánh ID (hỗ trợ cả _id và id, cả string và number)
+    const product = filteredProducts.find((p) => {
+      const pId = String(p._id ?? p.id);
+      const selectedId = String(selectedProduct.product);
+      return pId === selectedId;
+    });
+    
+    if (!product) {
+      console.warn("Product not found:", selectedProduct.product, "Available products:", filteredProducts.map(p => ({ id: p._id ?? p.id, name: p.name })));
+      alert("Không tìm thấy sản phẩm. Vui lòng chọn lại.");
+      return;
+    }
 
     const quantity = Number(selectedProduct.quantity);
     const price = Number(selectedProduct.price);
     const amount = quantity * price;
 
+    // Lấy product ID đúng (có thể là _id hoặc id)
+    const productId = product._id ?? product.id ?? selectedProduct.product;
+
     setFormData({
       ...formData,
       items: [
-        ...formData.items,
+        ...currentItems,
         {
-          product: selectedProduct.product,
+          product: productId, // Lưu product ID đúng
+          productId: productId, // Thêm productId để đảm bảo
           quantity,
           price,
           amount,
@@ -278,45 +345,57 @@ export default function GoodsReceipts() {
   };
 
   const handleRemoveItem = (index) => {
-    const newItems = formData.items.filter((_, i) => i !== index);
+    const currentItems = normalizeItems(formData.items);
+    const newItems = currentItems.filter((_, i) => i !== index);
     setFormData({ ...formData, items: newItems });
   };
 
   const calculateTotal = () => {
-    return formData.items.reduce((sum, item) => sum + (item.amount || 0), 0);
+    const currentItems = normalizeItems(formData.items);
+    return currentItems.reduce((sum, item) => {
+      const amount = item.amount ?? (item.quantity || 0) * (item.price || 0);
+      return sum + (amount || 0);
+    }, 0);
   };
 
   const validateForm = () => {
     const newErrors = {};
-    if (!formData.warehouse) newErrors.warehouse = "Vui lòng chọn kho";
+    // Kiểm tra warehouse: phải có giá trị và không rỗng
+    if (!formData.warehouse || formData.warehouse === "" || formData.warehouse === null || formData.warehouse === undefined) {
+      newErrors.warehouse = "Vui lòng chọn kho";
+    }
     if (!formData.receiptDate)
       newErrors.receiptDate = "Vui lòng chọn ngày nhập";
-    if (!formData.sourceType) newErrors.sourceType = "Vui lòng chọn nguồn nhập";
-    if (formData.sourceType === "SUPPLIER" && !formData.supplier) {
-      newErrors.supplier = "Vui lòng chọn nhà cung cấp";
+    
+    // Validation dựa trên type của kho
+    if (isFinishedProductWarehouse) {
+      // Kho thành phẩm → cần phân xưởng và lệnh sản xuất
+      if (!formData.workshop) {
+        newErrors.workshop = "Vui lòng chọn phân xưởng";
+      }
+      if (!formData.productionOrder) {
+        newErrors.productionOrder = "Vui lòng chọn lệnh sản xuất để nhập thành phẩm vào kho";
+      }
+      // Kiểm tra nhà máy cho kho thành phẩm
+      if (!formData.factoryInspection) {
+        newErrors.factoryInspection =
+          "Kho thành phẩm nhập từ phân xưởng phải có kiểm tra nhà máy";
+      }
+      if (formData.factoryInspection && !formData.factoryInspector) {
+        newErrors.factoryInspector = "Vui lòng nhập người kiểm tra nhà máy";
+      }
+    } else {
+      // Các kho khác → cần nhà cung cấp
+      if (!formData.supplier) {
+        newErrors.supplier = "Vui lòng chọn nhà cung cấp";
+      }
     }
-    if (formData.sourceType === "WORKSHOP" && !formData.workshop) {
-      newErrors.workshop = "Vui lòng nhập phân xưởng";
-    }
+    
     if (!formData.deliveryPerson) {
       newErrors.deliveryPerson = "Vui lòng nhập họ tên người giao";
     }
-    if (formData.items.length === 0) {
+    if (normalizeItems(formData.items).length === 0) {
       newErrors.items = "Vui lòng thêm ít nhất một sản phẩm";
-    }
-
-    // Kiểm tra kho thành phẩm nhập từ phân xưởng
-    if (formData.sourceType === "WORKSHOP" && formData.warehouse) {
-      const warehouse = warehouses.find((w) => w._id === formData.warehouse);
-      if (warehouse && warehouse.type === "THANH_PHAM") {
-        if (!formData.factoryInspection) {
-          newErrors.factoryInspection =
-            "Kho thành phẩm nhập từ phân xưởng phải có kiểm tra nhà máy";
-        }
-        if (formData.factoryInspection && !formData.factoryInspector) {
-          newErrors.factoryInspector = "Vui lòng nhập người kiểm tra nhà máy";
-        }
-      }
     }
 
     setErrors(newErrors);
@@ -347,29 +426,152 @@ export default function GoodsReceipts() {
     setSubmitting(true);
 
     try {
+      // Tính lại isFinishedProductWarehouse dựa trên warehouse hiện tại
+      const currentWarehouse = warehouses.find(
+        (w) => String(w._id ?? w.id) === String(formData.warehouse)
+      );
+      const isFinishedProductWarehouseCurrent = currentWarehouse?.type === "THANH_PHAM";
+      
+      // Map warehouse thành warehouseId cho backend
+      const warehouseId = formData.warehouse || null;
+      console.log("FormData.warehouse:", formData.warehouse, "Type:", typeof formData.warehouse);
+      console.log("All warehouses:", warehouses.map(w => ({ id: w._id ?? w.id, name: w.name })));
+      
+      if (!warehouseId || warehouseId === "" || warehouseId === null || warehouseId === undefined) {
+        console.error("Warehouse ID is missing!");
+        alert("Vui lòng chọn kho nhập");
+        setSubmitting(false);
+        return;
+      }
+
+      // Chuẩn hóa warehouseId: convert sang number nếu có thể
+      let normalizedWarehouseId;
+      if (typeof warehouseId === 'number') {
+        normalizedWarehouseId = warehouseId;
+      } else if (typeof warehouseId === 'string') {
+        // Kiểm tra xem có phải là số không
+        if (warehouseId.trim() === "") {
+          console.error("Warehouse ID is empty string!");
+          alert("Vui lòng chọn kho nhập");
+          setSubmitting(false);
+          return;
+        }
+        const parsed = parseInt(warehouseId);
+        if (isNaN(parsed)) {
+          // Nếu không parse được, giữ nguyên (có thể là MongoDB ObjectId)
+          normalizedWarehouseId = warehouseId;
+        } else {
+          normalizedWarehouseId = parsed;
+        }
+      } else {
+        normalizedWarehouseId = warehouseId;
+      }
+
+      console.log("Warehouse ID:", warehouseId, "Normalized:", normalizedWarehouseId);
+
       const payload = {
         ...formData,
+        warehouseId: normalizedWarehouseId, // Map warehouse thành warehouseId
         totalAmount: calculateTotal(),
         status: formData.status || "DRAFT",
       };
 
-      // Xóa các trường không cần thiết
-      if (formData.sourceType === "SUPPLIER") {
+      // Xóa trường warehouse cũ (frontend) để tránh conflict
+      delete payload.warehouse;
+
+      // Xử lý code: nếu rỗng thì để backend tự tạo
+      if (!payload.code || (typeof payload.code === 'string' && payload.code.trim() === "")) {
+        delete payload.code; // Xóa code rỗng để backend tự tạo
+      }
+
+      // Map các trường từ frontend sang backend
+      if (isFinishedProductWarehouseCurrent) {
+        // Kho thành phẩm → map workshop và productionOrder (BẮT BUỘC)
+        // Chuẩn hóa ID: convert sang number nếu có thể
+        payload.workshopId = formData.workshop 
+          ? (isNaN(formData.workshop) ? formData.workshop : parseInt(formData.workshop))
+          : null;
+        payload.productionOrderId = formData.productionOrder 
+          ? (isNaN(formData.productionOrder) ? formData.productionOrder : parseInt(formData.productionOrder))
+          : null;
+        payload.sourceType = "WORKSHOP";
+        
+        // Xóa các trường không cần thiết
+        delete payload.supplier;
+        delete payload.supplierId;
+        delete payload.purchaseOrder;
+        delete payload.purchaseOrderId;
         delete payload.workshop;
+        delete payload.productionOrder;
+      } else {
+        // Các kho khác → map supplier và purchaseOrder
+        // Chuẩn hóa ID: convert sang number nếu có thể
+        payload.supplierId = formData.supplier 
+          ? (isNaN(formData.supplier) ? formData.supplier : parseInt(formData.supplier))
+          : null;
+        payload.purchaseOrderId = formData.purchaseOrder 
+          ? (isNaN(formData.purchaseOrder) ? formData.purchaseOrder : parseInt(formData.purchaseOrder))
+          : null;
+        payload.sourceType = "SUPPLIER";
+        
+        // Xóa các trường không cần thiết
+        delete payload.workshop;
+        delete payload.workshopId;
         delete payload.factoryInspection;
         delete payload.factoryInspector;
         delete payload.factoryInspectionDate;
         delete payload.productionOrder;
-      } else {
+        delete payload.productionOrderId;
         delete payload.supplier;
         delete payload.purchaseOrder;
-        // productionOrder chỉ có khi nhập từ phân xưởng vào kho thành phẩm
-        if (!formData.productionOrder) {
-          delete payload.productionOrder;
+        
+        // purchaseOrderId chỉ có khi được chọn (không bắt buộc)
+        if (!payload.purchaseOrderId || payload.purchaseOrderId === "") {
+          delete payload.purchaseOrderId;
         }
+        // supplierId BẮT BUỘC khi sourceType = SUPPLIER, không được xóa
       }
 
-      console.log("Submitting payload:", payload);
+      // Chuẩn hóa items: đảm bảo product là ID, không phải object
+      if (payload.items && Array.isArray(payload.items)) {
+        payload.items = payload.items.map((item) => {
+          // Lấy product ID từ nhiều nguồn có thể
+          let productId = item.productId || 
+                         item.product?._id || 
+                         item.product?.id || 
+                         item.product;
+          
+          // Convert sang number nếu có thể
+          if (productId && !isNaN(productId)) {
+            productId = parseInt(productId);
+          }
+          
+          const quantity = parseFloat(item.quantity) || 0;
+          const price = parseFloat(item.price) || 0;
+          const amount = parseFloat(item.amount) || (quantity * price);
+          
+          return {
+            product: productId,
+            productId: productId,
+            quantity: quantity,
+            price: price,
+            amount: amount,
+            note: item.note || null,
+          };
+        });
+      }
+
+      // Xóa các trường undefined hoặc null không cần thiết
+      Object.keys(payload).forEach(key => {
+        if (payload[key] === undefined || payload[key] === "") {
+          // Giữ lại các trường bắt buộc như supplierId, workshopId
+          if (!['supplierId', 'workshopId', 'purchaseOrderId', 'productionOrderId', 'code'].includes(key)) {
+            delete payload[key];
+          }
+        }
+      });
+
+      console.log("Submitting payload:", JSON.stringify(payload, null, 2));
 
       if (editingReceipt) {
         // Cảnh báo Admin nếu chỉnh sửa phiếu đã hoàn thành
@@ -400,14 +602,41 @@ export default function GoodsReceipts() {
     } catch (error) {
       console.error("Error submitting goods receipt:", error);
       console.error("Error response:", error.response);
-      const errorMessage = 
-        error.response?.data?.message || 
-        (error.response?.data?.errors && Array.isArray(error.response.data.errors) 
-          ? error.response.data.errors.map(e => e.message || e.msg).join(", ")
-          : null) ||
-        error.message ||
-        "Có lỗi xảy ra khi tạo phiếu nhập";
-      alert(errorMessage);
+      console.error("Error data:", error.response?.data);
+      
+      let errorMessage = "Có lỗi xảy ra khi tạo phiếu nhập";
+      let errorDetails = [];
+      
+      if (error.response?.data) {
+        const errorData = error.response.data;
+        console.log("Full error data:", errorData);
+        console.log("Errors array:", errorData.errors);
+        
+        // Lấy message từ errorData
+        if (errorData.message) {
+          errorMessage = errorData.message;
+        }
+        
+        // Lấy chi tiết lỗi từ errors array
+        if (errorData.errors && Array.isArray(errorData.errors)) {
+          errorDetails = errorData.errors.map(e => {
+            console.log("Error item:", e);
+            if (typeof e === 'string') return e;
+            if (e.message) return `${e.path || 'Field'}: ${e.message}`;
+            if (e.msg) return e.msg;
+            if (e.path && e.message) return `${e.path}: ${e.message}`;
+            return JSON.stringify(e);
+          });
+        }
+      } else if (error.message) {
+        errorMessage = error.message;
+      }
+      
+      const fullErrorMessage = errorDetails.length > 0 
+        ? `${errorMessage}\n\nChi tiết:\n${errorDetails.join("\n")}`
+        : errorMessage;
+      
+      alert(`Lỗi: ${fullErrorMessage}\n\nVui lòng kiểm tra lại dữ liệu đã nhập.`);
     } finally {
       setSubmitting(false);
     }
@@ -503,7 +732,7 @@ export default function GoodsReceipts() {
   ];
 
   const selectedWarehouse = warehouses.find(
-    (w) => w._id === formData.warehouse
+    (w) => String(w._id ?? w.id) === String(formData.warehouse)
   );
   const isFinishedProductWarehouse = selectedWarehouse?.type === "THANH_PHAM";
 
@@ -645,17 +874,71 @@ export default function GoodsReceipts() {
             <Select
               label="Kho nhập"
               name="warehouse"
-              value={formData.warehouse}
+              value={formData.warehouse ? String(formData.warehouse) : ""}
               onChange={(e) => {
-                const newWarehouse = e.target.value;
+                const newWarehouseId = e.target.value;
+                console.log("Warehouse selected:", newWarehouseId, "Type:", typeof newWarehouseId);
+                
+                if (!newWarehouseId || newWarehouseId === "") {
+                  console.warn("Warehouse ID is empty!");
+                  return;
+                }
+                
+                const selectedWarehouse = warehouses.find((w) => {
+                  const wId = String(w._id ?? w.id);
+                  const newId = String(newWarehouseId);
+                  return wId === newId;
+                });
+                
+                console.log("Selected warehouse:", selectedWarehouse);
+                
+                if (!selectedWarehouse) {
+                  console.warn("Warehouse not found in list:", newWarehouseId);
+                }
+                
                 // Reset sản phẩm đã chọn khi thay đổi kho
                 setSelectedProduct({ product: "", quantity: "", price: "" });
-                setFormData({ ...formData, warehouse: newWarehouse });
+                
+                // Tự động xác định sourceType dựa trên type của kho
+                let newSourceType = "SUPPLIER";
+                const isNewWarehouseFinishedProduct = selectedWarehouse?.type === "THANH_PHAM";
+                if (selectedWarehouse) {
+                  if (isNewWarehouseFinishedProduct) {
+                    // Kho thành phẩm → nhập từ phân xưởng (lệnh sản xuất)
+                    newSourceType = "WORKSHOP";
+                  } else {
+                    // Các kho khác → nhập từ nhà cung cấp (đơn đặt hàng)
+                    newSourceType = "SUPPLIER";
+                  }
+                }
+                
+                setFormData({ 
+                  ...formData, 
+                  warehouse: newWarehouseId, // Lưu giá trị từ select
+                  sourceType: newSourceType,
+                  // Reset các trường liên quan khi đổi kho
+                  // Nếu chuyển sang kho thành phẩm → xóa supplier và purchaseOrder, giữ workshop và productionOrder
+                  // Nếu chuyển sang kho khác → xóa workshop và productionOrder, giữ supplier và purchaseOrder
+                  supplier: isNewWarehouseFinishedProduct ? "" : formData.supplier,
+                  workshop: isNewWarehouseFinishedProduct ? formData.workshop : "",
+                  purchaseOrder: isNewWarehouseFinishedProduct ? "" : formData.purchaseOrder,
+                  productionOrder: isNewWarehouseFinishedProduct ? formData.productionOrder : "",
+                  // Reset các trường kiểm tra nhà máy khi không phải kho thành phẩm
+                  factoryInspection: isNewWarehouseFinishedProduct ? formData.factoryInspection : false,
+                  factoryInspector: isNewWarehouseFinishedProduct ? formData.factoryInspector : "",
+                  factoryInspectionDate: isNewWarehouseFinishedProduct ? formData.factoryInspectionDate : "",
+                  items: [], // Reset items khi đổi kho
+                });
+                
+                console.log("FormData after warehouse change:", { ...formData, warehouse: newWarehouseId });
               }}
-              options={warehouses.map((w) => ({
-                value: w._id,
-                label: w.name,
-              }))}
+              options={warehouses.map((w) => {
+                const wId = w._id ?? w.id;
+                return {
+                  value: String(wId), // Đảm bảo value là string để match với e.target.value
+                  label: w.name,
+                };
+              })}
               error={errors.warehouse}
               required
             />
@@ -674,134 +957,19 @@ export default function GoodsReceipts() {
               required
             />
 
-            <Select
-              label="Nguồn nhập"
-              name="sourceType"
-              value={formData.sourceType}
-              onChange={(e) =>
-                setFormData({
-                  ...formData,
-                  sourceType: e.target.value,
-                  supplier:
-                    e.target.value === "SUPPLIER" ? formData.supplier : "",
-                  workshop:
-                    e.target.value === "WORKSHOP" ? formData.workshop : "",
-                })
-              }
-              options={[
-                { value: "SUPPLIER", label: "Nhà cung cấp" },
-                { value: "WORKSHOP", label: "Phân xưởng" },
-              ]}
-              error={errors.sourceType}
-              required
-            />
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">
+                Nguồn nhập
+              </label>
+              <div className="px-3 py-2 bg-gray-100 rounded border text-sm text-gray-600">
+                {isFinishedProductWarehouse ? "Phân xưởng (Lệnh sản xuất)" : "Nhà cung cấp (Đơn đặt hàng)"}
+              </div>
+              <input type="hidden" name="sourceType" value={formData.sourceType} />
+            </div>
           </div>
 
-          {formData.sourceType === "SUPPLIER" ? (
-            <div className="grid grid-cols-2 gap-4">
-              <Select
-                label="Nhà cung cấp"
-                name="supplier"
-                value={formData.supplier}
-                onChange={(e) =>
-                  setFormData({ ...formData, supplier: e.target.value })
-                }
-                options={suppliers.map((s) => ({
-                  value: s._id,
-                  label: s.name,
-                }))}
-                error={errors.supplier}
-                required
-              />
-
-              <Select
-                label="Đơn đặt hàng"
-                name="purchaseOrder"
-                value={formData.purchaseOrder}
-                onChange={(e) => {
-                  const selectedOrderId = e.target.value;
-                  const selectedOrder = purchaseOrders.find(
-                    (o) => o._id === selectedOrderId
-                  );
-
-                  if (selectedOrder) {
-                    // Cảnh báo nếu đã có sản phẩm trong form
-                    if (formData.items.length > 0) {
-                      if (
-                        !confirm(
-                          "Bạn đã có sản phẩm trong phiếu nhập. Chọn đơn đặt hàng sẽ thay thế danh sách sản phẩm hiện tại. Bạn có muốn tiếp tục?"
-                        )
-                      ) {
-                        return; // Không làm gì nếu người dùng hủy
-                      }
-                    }
-
-                    // Tự động điền thông tin từ đơn đặt hàng
-                    setFormData({
-                      ...formData,
-                      purchaseOrder: selectedOrderId,
-                      // Điền nhà cung cấp nếu là SUPPLIER
-                      supplier:
-                        selectedOrder.orderType === "SUPPLIER"
-                          ? selectedOrder.supplier?._id ||
-                            selectedOrder.supplier ||
-                            ""
-                          : formData.supplier,
-                      // Điền kho nhập nếu chưa chọn
-                      warehouse:
-                        formData.warehouse ||
-                        selectedOrder.warehouse?._id ||
-                        selectedOrder.warehouse ||
-                        "",
-                      // Điền danh sách sản phẩm từ đơn đặt hàng
-                      items: selectedOrder.items
-                        ? selectedOrder.items.map((item) => ({
-                            product: item.product?._id || item.product || "",
-                            quantity: item.quantity || 0,
-                            price: item.price || 0,
-                            amount:
-                              item.amount ||
-                              (item.quantity || 0) * (item.price || 0),
-                          }))
-                        : formData.items,
-                    });
-
-                    // Thông báo thành công
-                    if (selectedOrder.items && selectedOrder.items.length > 0) {
-                      alert(
-                        `Đã tự động điền ${selectedOrder.items.length} sản phẩm từ đơn đặt hàng ${selectedOrder.code}`
-                      );
-                    }
-                  } else {
-                    // Nếu bỏ chọn, giữ nguyên các trường khác
-                    setFormData({
-                      ...formData,
-                      purchaseOrder: "",
-                    });
-                  }
-                }}
-                options={[
-                  { value: "", label: "Chọn đơn đặt hàng (tùy chọn)" },
-                  ...purchaseOrders
-                    .filter(
-                      (o) =>
-                        !formData.warehouse ||
-                        o.warehouse?._id === formData.warehouse ||
-                        o.warehouse === formData.warehouse
-                    )
-                    .map((o) => ({
-                      value: o._id,
-                      label: `${o.code} - ${
-                        o.orderDate
-                          ? new Date(o.orderDate).toLocaleDateString("vi-VN")
-                          : ""
-                      } (${(o.totalAmount || 0).toLocaleString()} đ)`,
-                    })),
-                ]}
-                placeholder="Chọn đơn đặt hàng (tùy chọn)"
-              />
-            </div>
-          ) : (
+          {/* Nếu kho thành phẩm → hiển thị phần chọn lệnh sản xuất */}
+          {isFinishedProductWarehouse ? (
             <div>
               <Select
                 label="Phân xưởng"
@@ -813,161 +981,301 @@ export default function GoodsReceipts() {
                 options={[
                   { value: "", label: "Chọn phân xưởng" },
                   ...workshops.map((w) => ({
-                    value: w._id,
+                    value: w._id ?? w.id,
                     label: `${w.code} - ${w.name}`,
                   })),
                 ]}
                 error={errors.workshop}
                 required
+                disabled={!!formData.productionOrder}
+                helperText={formData.productionOrder ? "Phân xưởng được lấy tự động từ lệnh sản xuất" : ""}
               />
 
-              {/* Lệnh sản xuất cho kho thành phẩm nhập từ phân xưởng */}
-              {isFinishedProductWarehouse && (
-                <div className="mt-4">
-                  <Select
-                    label="Lệnh sản xuất"
-                    name="productionOrder"
-                    value={formData.productionOrder}
-                    onChange={(e) => {
-                      const selectedOrderId = e.target.value;
-                      const selectedOrder = productionOrders.find(
-                        (po) => po._id === selectedOrderId
-                      );
+              {/* Lệnh sản xuất cho kho thành phẩm - BẮT BUỘC */}
+              <div className="mt-4">
+                <Select
+                  label="Lệnh sản xuất"
+                  name="productionOrder"
+                  value={formData.productionOrder}
+                  error={errors.productionOrder}
+                  required
+                  onChange={(e) => {
+                    const selectedOrderId = e.target.value;
+                    const selectedOrder = productionOrders.find(
+                      (po) => String(po._id ?? po.id) === String(selectedOrderId)
+                    );
 
-                      if (selectedOrder) {
-                        // Cảnh báo nếu đã có sản phẩm trong form
-                        if (formData.items.length > 0) {
-                          if (
-                            !confirm(
-                              "Bạn đã có sản phẩm trong phiếu nhập. Chọn lệnh sản xuất sẽ thay thế danh sách sản phẩm hiện tại. Bạn có muốn tiếp tục?"
-                            )
-                          ) {
-                            return; // Không làm gì nếu người dùng hủy
-                          }
-                        }
-
-                        // Tự động điền thông tin từ lệnh sản xuất
-                        setFormData({
-                          ...formData,
-                          productionOrder: selectedOrderId,
-                          // Điền phân xưởng từ lệnh sản xuất
-                          workshop: selectedOrder.workshop?._id || selectedOrder.workshop || formData.workshop,
-                          // Điền danh sách thành phẩm từ lệnh sản xuất
-                          items: selectedOrder.finishedProducts
-                            ? selectedOrder.finishedProducts.map((item) => ({
-                                product:
-                                  item.product?._id || item.product || "",
-                                quantity: item.quantity || 0,
-                                price: item.price || 0,
-                                amount:
-                                  item.amount ||
-                                  (item.quantity || 0) * (item.price || 0),
-                                note: item.note || "",
-                              }))
-                            : formData.items,
-                        });
-
-                        // Thông báo
+                    if (selectedOrder) {
+                      // Cảnh báo nếu đã có sản phẩm trong form
+                      const currentItems = normalizeItems(formData.items);
+                      if (currentItems.length > 0) {
                         if (
-                          selectedOrder.finishedProducts &&
-                          selectedOrder.finishedProducts.length > 0
+                          !confirm(
+                            "Bạn đã có sản phẩm trong phiếu nhập. Chọn lệnh sản xuất sẽ thay thế danh sách sản phẩm hiện tại. Bạn có muốn tiếp tục?"
+                          )
                         ) {
-                          alert(
-                            `Đã tự động điền ${selectedOrder.finishedProducts.length} thành phẩm từ lệnh sản xuất ${selectedOrder.code}`
-                          );
-                        } else {
-                          alert(
-                            `Đã chọn lệnh sản xuất ${selectedOrder.code}. Lệnh sản xuất này chưa có danh sách thành phẩm.`
-                          );
+                          return; // Không làm gì nếu người dùng hủy
                         }
-                      } else {
-                        // Nếu bỏ chọn, giữ nguyên các trường khác
-                        setFormData({
-                          ...formData,
-                          productionOrder: "",
-                        });
                       }
-                    }}
-                    options={[
-                      { value: "", label: "Chọn lệnh sản xuất (tùy chọn)" },
-                      ...productionOrders
-                        .filter((po) => {
-                          // Chỉ hiển thị lệnh sản xuất đã duyệt và có thể đã hoàn thành
-                          return (
-                            po.status === "APPROVED" ||
-                            po.status === "COMPLETED"
-                          );
-                        })
-                        .map((po) => ({
-                          value: po._id,
-                          label: `${po.code} - ${po.workshop} (${
+
+                      // Tự động điền thông tin từ lệnh sản xuất
+                      // Lấy workshopId từ lệnh sản xuất (có thể là workshopId trực tiếp hoặc từ workshop object)
+                      let workshopId = selectedOrder.workshopId || 
+                                       selectedOrder.workshop?.id || 
+                                       selectedOrder.workshop?._id || 
+                                       (typeof selectedOrder.workshop === 'number' ? selectedOrder.workshop : null) ||
+                                       (typeof selectedOrder.workshop === 'string' ? selectedOrder.workshop : null);
+                      
+                      if (!workshopId) {
+                        console.warn("Không tìm thấy phân xưởng trong lệnh sản xuất:", selectedOrder);
+                      }
+                      
+                      setFormData({
+                        ...formData,
+                        productionOrder: selectedOrderId,
+                        // Điền phân xưởng từ lệnh sản xuất (tự động)
+                        workshop: workshopId || formData.workshop,
+                        // Điền danh sách thành phẩm từ lệnh sản xuất
+                        items: selectedOrder.finishedProducts
+                          ? (Array.isArray(selectedOrder.finishedProducts) 
+                              ? selectedOrder.finishedProducts 
+                              : typeof selectedOrder.finishedProducts === 'string' 
+                                ? JSON.parse(selectedOrder.finishedProducts) 
+                                : []).map((item) => ({
+                              product:
+                                item.product?._id || item.product?.id || item.product || "",
+                              quantity: item.quantity || 0,
+                              price: item.price || 0,
+                              amount:
+                                item.amount ||
+                                (item.quantity || 0) * (item.price || 0),
+                              note: item.note || "",
+                            }))
+                            : currentItems,
+                      });
+
+                      // Thông báo
+                      const finishedProducts = Array.isArray(selectedOrder.finishedProducts) 
+                        ? selectedOrder.finishedProducts 
+                        : typeof selectedOrder.finishedProducts === 'string' 
+                          ? JSON.parse(selectedOrder.finishedProducts) 
+                          : [];
+                      if (finishedProducts.length > 0) {
+                        alert(
+                          `Đã tự động điền ${finishedProducts.length} thành phẩm từ lệnh sản xuất ${selectedOrder.code}`
+                        );
+                      } else {
+                        alert(
+                          `Đã chọn lệnh sản xuất ${selectedOrder.code}. Lệnh sản xuất này chưa có danh sách thành phẩm.`
+                        );
+                      }
+                    } else {
+                      // Nếu bỏ chọn lệnh sản xuất, reset phân xưởng và items
+                      setFormData({
+                        ...formData,
+                        productionOrder: "",
+                        workshop: "", // Reset phân xưởng khi bỏ chọn lệnh sản xuất
+                        items: [], // Reset items khi bỏ chọn lệnh sản xuất
+                      });
+                    }
+                  }}
+                  options={[
+                    { value: "", label: "Chọn lệnh sản xuất *" },
+                    ...productionOrders
+                      .filter((po) => {
+                        // Chỉ hiển thị lệnh sản xuất đã được xác nhận cho nhập kho thành phẩm
+                        return po.confirmedForFinishedProductInput === true;
+                      })
+                      .map((po) => {
+                        const workshopName = typeof po.workshop === 'object' 
+                          ? (po.workshop?.name || po.workshop?.code || '') 
+                          : '';
+                        return {
+                          value: po._id ?? po.id,
+                          label: `${po.code} - ${workshopName} (${
                             po.orderDate
-                              ? new Date(po.orderDate).toLocaleDateString(
-                                  "vi-VN"
-                                )
+                              ? new Date(po.orderDate).toLocaleDateString("vi-VN")
                               : ""
                           })`,
-                        })),
-                    ]}
-                    placeholder="Chọn lệnh sản xuất (tùy chọn)"
-                  />
-                </div>
-              )}
+                        };
+                      }),
+                  ]}
+                  placeholder="Chọn lệnh sản xuất *"
+                />
+              </div>
 
               {/* Kiểm tra nhà máy cho kho thành phẩm */}
-              {isFinishedProductWarehouse && (
-                <div className="mt-4 p-4 bg-blue-50 rounded-lg">
-                  <div className="flex items-center gap-2 mb-2">
-                    <input
-                      type="checkbox"
-                      id="factoryInspection"
-                      checked={formData.factoryInspection}
+              <div className="mt-4 p-4 bg-blue-50 rounded-lg">
+                <div className="flex items-center gap-2 mb-2">
+                  <input
+                    type="checkbox"
+                    id="factoryInspection"
+                    checked={formData.factoryInspection}
+                    onChange={(e) =>
+                      setFormData({
+                        ...formData,
+                        factoryInspection: e.target.checked,
+                      })
+                    }
+                    className="w-4 h-4"
+                  />
+                  <label
+                    htmlFor="factoryInspection"
+                    className="text-sm font-medium"
+                  >
+                    Đã kiểm tra nhà máy (Thủ tục nội bộ)
+                  </label>
+                </div>
+                {formData.factoryInspection && (
+                  <div className="grid grid-cols-2 gap-4 mt-2">
+                    <Input
+                      label="Người kiểm tra nhà máy"
+                      name="factoryInspector"
+                      value={formData.factoryInspector}
                       onChange={(e) =>
                         setFormData({
                           ...formData,
-                          factoryInspection: e.target.checked,
+                          factoryInspector: e.target.value,
                         })
                       }
-                      className="w-4 h-4"
+                      error={errors.factoryInspector}
+                      required={formData.factoryInspection}
                     />
-                    <label
-                      htmlFor="factoryInspection"
-                      className="text-sm font-medium"
-                    >
-                      Đã kiểm tra nhà máy (Thủ tục nội bộ)
-                    </label>
+                    <Input
+                      label="Ngày kiểm tra"
+                      type="date"
+                      name="factoryInspectionDate"
+                      value={formData.factoryInspectionDate}
+                      onChange={(e) =>
+                        setFormData({
+                          ...formData,
+                          factoryInspectionDate: e.target.value,
+                        })
+                      }
+                    />
                   </div>
-                  {formData.factoryInspection && (
-                    <div className="grid grid-cols-2 gap-4 mt-2">
-                      <Input
-                        label="Người kiểm tra nhà máy"
-                        name="factoryInspector"
-                        value={formData.factoryInspector}
-                        onChange={(e) =>
-                          setFormData({
-                            ...formData,
-                            factoryInspector: e.target.value,
-                          })
-                        }
-                        error={errors.factoryInspector}
-                        required={formData.factoryInspection}
-                      />
-                      <Input
-                        label="Ngày kiểm tra"
-                        type="date"
-                        name="factoryInspectionDate"
-                        value={formData.factoryInspectionDate}
-                        onChange={(e) =>
-                          setFormData({
-                            ...formData,
-                            factoryInspectionDate: e.target.value,
-                          })
-                        }
-                      />
-                    </div>
-                  )}
-                </div>
-              )}
+                )}
+              </div>
+            </div>
+          ) : (
+            /* Nếu kho khác → hiển thị phần chọn đơn đặt hàng */
+            <div className="grid grid-cols-2 gap-4">
+              <Select
+                label="Nhà cung cấp"
+                name="supplier"
+                value={formData.supplier}
+                onChange={(e) =>
+                  setFormData({ ...formData, supplier: e.target.value })
+                }
+                options={[
+                  { value: "", label: "Chọn nhà cung cấp" },
+                  ...suppliers.map((s) => ({
+                    value: s._id ?? s.id,
+                    label: s.name,
+                  })),
+                ]}
+                error={errors.supplier}
+                required
+                disabled={!!formData.purchaseOrder}
+                helperText={formData.purchaseOrder ? "Nhà cung cấp được lấy tự động từ đơn đặt hàng" : ""}
+              />
+
+              <Select
+                label="Đơn đặt hàng"
+                name="purchaseOrder"
+                value={formData.purchaseOrder}
+                onChange={(e) => {
+                  const selectedOrderId = e.target.value;
+                  const selectedOrder = purchaseOrders.find(
+                    (o) => String(o._id ?? o.id) === String(selectedOrderId)
+                  );
+
+                  if (selectedOrder) {
+                    // Cảnh báo nếu đã có sản phẩm trong form
+                    const currentItems = normalizeItems(formData.items);
+                    if (currentItems.length > 0) {
+                      if (
+                        !confirm(
+                          "Bạn đã có sản phẩm trong phiếu nhập. Chọn đơn đặt hàng sẽ thay thế danh sách sản phẩm hiện tại. Bạn có muốn tiếp tục?"
+                        )
+                      ) {
+                        return; // Không làm gì nếu người dùng hủy
+                      }
+                    }
+
+                    // Tự động điền thông tin từ đơn đặt hàng
+                    const orderItems = Array.isArray(selectedOrder.items) 
+                      ? selectedOrder.items 
+                      : typeof selectedOrder.items === 'string' 
+                        ? JSON.parse(selectedOrder.items) 
+                        : [];
+                    
+                    // Lấy nhà cung cấp từ đơn đặt hàng (tự động, không phụ thuộc vào orderType)
+                    const supplierId = selectedOrder.supplierId ||
+                                      selectedOrder.supplier?._id || 
+                                      selectedOrder.supplier?.id || 
+                                      (typeof selectedOrder.supplier === 'number' ? selectedOrder.supplier : null) ||
+                                      (typeof selectedOrder.supplier === 'string' ? selectedOrder.supplier : null) ||
+                                      "";
+                    
+                    setFormData({
+                      ...formData,
+                      purchaseOrder: selectedOrderId,
+                      // Điền nhà cung cấp tự động từ đơn đặt hàng (nếu có)
+                      supplier: supplierId || formData.supplier,
+                      // Điền kho nhập nếu chưa chọn
+                      warehouse:
+                        formData.warehouse ||
+                        selectedOrder.warehouse?._id || selectedOrder.warehouse?.id || selectedOrder.warehouse ||
+                        "",
+                      // Điền danh sách sản phẩm từ đơn đặt hàng
+                      items: orderItems.length > 0
+                        ? orderItems.map((item) => ({
+                            product: item.product?._id || item.product?.id || item.product || "",
+                            quantity: item.quantity || 0,
+                            price: item.price || 0,
+                            amount:
+                              item.amount ||
+                              (item.quantity || 0) * (item.price || 0),
+                          }))
+                        : currentItems,
+                    });
+
+                    // Thông báo thành công
+                    if (orderItems.length > 0) {
+                      alert(
+                        `Đã tự động điền ${orderItems.length} sản phẩm từ đơn đặt hàng ${selectedOrder.code}`
+                      );
+                    }
+                  } else {
+                    // Nếu bỏ chọn đơn đặt hàng, reset nhà cung cấp và items
+                    setFormData({
+                      ...formData,
+                      purchaseOrder: "",
+                      supplier: "", // Reset nhà cung cấp khi bỏ chọn đơn đặt hàng
+                      items: [], // Reset items khi bỏ chọn đơn đặt hàng
+                    });
+                  }
+                }}
+                options={[
+                  { value: "", label: "Chọn đơn đặt hàng (tùy chọn)" },
+                  ...purchaseOrders
+                    .filter(
+                      (o) =>
+                        !formData.warehouse ||
+                        String(o.warehouse?._id ?? o.warehouse?.id ?? o.warehouse) === String(formData.warehouse)
+                    )
+                    .map((o) => ({
+                      value: o._id ?? o.id,
+                      label: `${o.code} - ${
+                        o.orderDate
+                          ? new Date(o.orderDate).toLocaleDateString("vi-VN")
+                          : ""
+                      } (${(o.totalAmount || 0).toLocaleString()} đ)`,
+                    })),
+                ]}
+                placeholder="Chọn đơn đặt hàng (tùy chọn)"
+              />
             </div>
           )}
 
@@ -1016,7 +1324,11 @@ export default function GoodsReceipts() {
                 value={selectedProduct.product}
                 onChange={(e) => {
                   const productId = e.target.value;
-                  const selectedProd = filteredProducts.find((p) => p._id === productId);
+                  // Tìm product bằng cách so sánh ID (hỗ trợ cả _id và id)
+                  const selectedProd = filteredProducts.find((p) => {
+                    const pId = String(p._id ?? p.id);
+                    return pId === String(productId);
+                  });
                   setSelectedProduct({
                     ...selectedProduct,
                     product: productId,
@@ -1025,10 +1337,13 @@ export default function GoodsReceipts() {
                 }}
                 options={[
                   { value: "", label: formData.warehouse ? "Chọn sản phẩm" : "Vui lòng chọn kho trước" },
-                  ...filteredProducts.map((p) => ({
-                    value: p._id,
-                    label: `${p.code} - ${p.name}`,
-                  })),
+                  ...filteredProducts.map((p) => {
+                    const pId = p._id ?? p.id;
+                    return {
+                      value: String(pId), // Đảm bảo value là string
+                      label: `${p.code} - ${p.name}`,
+                    };
+                  }),
                 ]}
                 placeholder={formData.warehouse ? "Chọn sản phẩm" : "Vui lòng chọn kho trước"}
                 disabled={!formData.warehouse}
@@ -1072,7 +1387,7 @@ export default function GoodsReceipts() {
       </div>
             </div>
 
-            {formData.items.length > 0 && (
+            {normalizeItems(formData.items).length > 0 && (
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead className="bg-gray-50">
@@ -1085,16 +1400,28 @@ export default function GoodsReceipts() {
                     </tr>
                   </thead>
                   <tbody>
-                    {formData.items.map((item, index) => {
-                      const product = products.find(
-                        (p) => p._id === item.product
-                      );
+                    {normalizeItems(formData.items).map((item, index) => {
+                      // Tìm product bằng cách so sánh ID (hỗ trợ cả _id và id, cả string và number)
+                      const product = products.find((p) => {
+                        const pId = String(p._id ?? p.id);
+                        const itemProductId = String(item.product ?? item.productId);
+                        return pId === itemProductId;
+                      });
+                      
+                      // Nếu không tìm thấy, thử tìm trong tất cả products (không filter theo warehouse)
+                      const allProducts = products.length > 0 ? products : [];
+                      const foundProduct = product || allProducts.find((p) => {
+                        const pId = String(p._id ?? p.id);
+                        const itemProductId = String(item.product ?? item.productId);
+                        return pId === itemProductId;
+                      });
+                      
                       return (
                         <tr key={index} className="border-b">
                           <td className="px-4 py-2">
-                            {product
-                              ? `${product.code} - ${product.name}`
-                              : "-"}
+                            {foundProduct
+                              ? `${foundProduct.code} - ${foundProduct.name}`
+                              : `Product ID: ${item.product ?? item.productId ?? 'N/A'}`}
                           </td>
                           <td className="px-4 py-2 text-right">
                             {item.quantity?.toLocaleString()}

@@ -1,5 +1,6 @@
-const User = require("../models/User");
+const { User, Warehouse } = require("../models");
 const jwt = require("jsonwebtoken");
+const { Op } = require("sequelize");
 const {
   successResponse,
   errorResponse,
@@ -32,7 +33,9 @@ const register = asyncHandler(async (req, res) => {
 
   // Kiểm tra username đã tồn tại
   const existingUser = await User.findOne({
-    $or: [{ username }, { email }],
+    where: {
+      [Op.or]: [{ username }, { email }],
+    },
   });
 
   if (existingUser) {
@@ -61,22 +64,22 @@ const register = asyncHandler(async (req, res) => {
     email,
     phone,
     role: role || USER_ROLES.WAREHOUSE_KEEPER,
-    warehouse,
+    warehouseId: warehouse,
   });
 
-  const token = generateToken(user._id);
+  const token = generateToken(user.id);
 
   createdResponse(
     res,
     {
       user: {
-        _id: user._id,
+        id: user.id,
         username: user.username,
         fullName: user.fullName,
         email: user.email,
         phone: user.phone,
         role: user.role,
-        warehouse: user.warehouse,
+        warehouse: user.warehouseId,
       },
       token,
     },
@@ -98,7 +101,9 @@ const login = asyncHandler(async (req, res) => {
   }
 
   // Tìm user và include password
-  const user = await User.findOne({ username }).select("+password");
+  const user = await User.findOne({
+    where: { username },
+  });
 
   if (!user) {
     return unauthorizedResponse(res, "Tên đăng nhập hoặc mật khẩu không đúng");
@@ -117,22 +122,21 @@ const login = asyncHandler(async (req, res) => {
   }
 
   // Cập nhật lastLogin
-  user.lastLogin = new Date();
-  await user.save({ validateBeforeSave: false });
+  await user.update({ lastLogin: new Date() });
 
-  const token = generateToken(user._id);
+  const token = generateToken(user.id);
 
   successResponse(
     res,
     {
       user: {
-        _id: user._id,
+        id: user.id,
         username: user.username,
         fullName: user.fullName,
         email: user.email,
         phone: user.phone,
         role: user.role,
-        warehouse: user.warehouse,
+        warehouse: user.warehouseId,
       },
       token,
     },
@@ -148,9 +152,16 @@ const logout = asyncHandler(async (req, res) => {
 
 // Lấy thông tin user hiện tại
 const getMe = asyncHandler(async (req, res) => {
-  const user = await User.findById(req.user._id)
-    .populate("warehouse", "code name type")
-    .select("-password");
+  const user = await User.findByPk(req.user.id, {
+    attributes: { exclude: ["password", "refreshToken"] },
+    include: [
+      {
+        model: Warehouse,
+        as: "warehouse",
+        attributes: ["code", "name", "type"],
+      },
+    ],
+  });
 
   if (!user) {
     return errorResponse(
@@ -183,7 +194,7 @@ const changePassword = asyncHandler(async (req, res) => {
     );
   }
 
-  const user = await User.findById(req.user._id).select("+password");
+  const user = await User.findByPk(req.user.id);
 
   if (!user) {
     return errorResponse(
@@ -201,8 +212,7 @@ const changePassword = asyncHandler(async (req, res) => {
   }
 
   // Cập nhật mật khẩu mới
-  user.password = newPassword;
-  await user.save();
+  await user.update({ password: newPassword });
 
   successResponse(res, null, "Đổi mật khẩu thành công");
 });
@@ -221,7 +231,7 @@ const refreshToken = asyncHandler(async (req, res) => {
 
   try {
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    const user = await User.findById(decoded.id);
+    const user = await User.findByPk(decoded.id);
 
     if (!user) {
       return unauthorizedResponse(
@@ -234,7 +244,7 @@ const refreshToken = asyncHandler(async (req, res) => {
       return unauthorizedResponse(res, "Tài khoản đã bị vô hiệu hóa");
     }
 
-    const newToken = generateToken(user._id);
+    const newToken = generateToken(user.id);
 
     successResponse(res, { token: newToken }, "Refresh token thành công");
   } catch (error) {

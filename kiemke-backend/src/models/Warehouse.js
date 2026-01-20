@@ -1,75 +1,89 @@
-const mongoose = require("mongoose");
+const { DataTypes } = require("sequelize");
+const { sequelize } = require("../config/database");
 const { WAREHOUSE_TYPES } = require("../config/constant");
 
-const warehouseSchema = new mongoose.Schema(
+const Warehouse = sequelize.define(
+  "Warehouse",
   {
+    id: {
+      type: DataTypes.INTEGER,
+      primaryKey: true,
+      autoIncrement: true,
+    },
     code: {
-      type: String,
-      required: [true, "Vui lòng nhập mã kho"],
+      type: DataTypes.STRING,
+      allowNull: false,
       unique: true,
-      trim: true,
-      uppercase: true,
+      validate: {
+        notEmpty: true,
+      },
+      set(value) {
+        this.setDataValue("code", value?.trim().toUpperCase());
+      },
     },
     name: {
-      type: String,
-      required: [true, "Vui lòng nhập tên kho"],
-      trim: true,
+      type: DataTypes.STRING,
+      allowNull: false,
+      validate: {
+        notEmpty: true,
+      },
+      set(value) {
+        this.setDataValue("name", value?.trim());
+      },
     },
     type: {
-      type: String,
-      enum: Object.values(WAREHOUSE_TYPES),
-      required: [true, "Vui lòng chọn loại kho"],
+      type: DataTypes.ENUM(...Object.values(WAREHOUSE_TYPES)),
+      allowNull: false,
     },
     description: {
-      type: String,
-      trim: true,
+      type: DataTypes.TEXT,
+      allowNull: true,
     },
     address: {
-      type: String,
-      trim: true,
+      type: DataTypes.STRING,
+      allowNull: true,
     },
     capacity: {
-      type: Number,
-      min: 0,
-      default: 0,
+      type: DataTypes.DECIMAL(15, 2),
+      allowNull: true,
+      defaultValue: 0,
+      validate: {
+        min: 0,
+      },
     },
     unit: {
-      type: String,
-      default: "M3",
+      type: DataTypes.STRING,
+      defaultValue: "M3",
     },
-    // Cho phép tạo kho ban đầu mà chưa gán người quản lý/thủ kho
-    manager: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "User",
-      required: false,
+    managerId: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      references: {
+        model: "Users",
+        key: "id",
+      },
     },
-    keeper: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "User",
-      required: false,
+    keeperId: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      references: {
+        model: "Users",
+        key: "id",
+      },
     },
     isActive: {
-      type: Boolean,
-      default: true,
+      type: DataTypes.BOOLEAN,
+      defaultValue: true,
     },
   },
   {
-    timestamps: true,
+    tableName: "Warehouses",
+    indexes: [
+      { fields: ["type"] },
+      { fields: ["isActive"] },
+      { fields: ["code"], unique: true },
+    ],
   }
 );
 
-// Index
-// code đã có unique: true nên không cần index riêng
-warehouseSchema.index({ type: 1 });
-warehouseSchema.index({ isActive: 1 });
-
-// Virtual để lấy danh sách sản phẩm trong kho
-warehouseSchema.virtual("products", {
-  ref: "Product",
-  localField: "_id",
-  foreignField: "warehouse",
-});
-
-module.exports = mongoose.model("Warehouse", warehouseSchema);
-
-
+module.exports = Warehouse;

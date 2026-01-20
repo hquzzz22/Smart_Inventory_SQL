@@ -1,97 +1,125 @@
-const mongoose = require("mongoose");
+const { DataTypes } = require("sequelize");
+const { sequelize } = require("../config/database");
 const bcrypt = require("bcryptjs");
 const { USER_ROLES } = require("../config/constant");
 
-const userSchema = new mongoose.Schema(
+const User = sequelize.define(
+  "User",
   {
+    id: {
+      type: DataTypes.INTEGER,
+      primaryKey: true,
+      autoIncrement: true,
+    },
     username: {
-      type: String,
-      required: [true, "Vui lòng nhập tên đăng nhập"],
+      type: DataTypes.STRING,
+      allowNull: false,
       unique: true,
-      trim: true,
-      lowercase: true,
-      minlength: [3, "Tên đăng nhập phải có ít nhất 3 ký tự"],
+      validate: {
+        len: [3, 255],
+        notEmpty: true,
+      },
+      set(value) {
+        this.setDataValue("username", value?.trim().toLowerCase());
+      },
     },
     password: {
-      type: String,
-      required: [true, "Vui lòng nhập mật khẩu"],
-      minlength: [6, "Mật khẩu phải có ít nhất 6 ký tự"],
-      select: false, // Không trả về password khi query
+      type: DataTypes.STRING,
+      allowNull: false,
+      validate: {
+        len: [6, 255],
+        notEmpty: true,
+      },
     },
     fullName: {
-      type: String,
-      required: [true, "Vui lòng nhập họ tên"],
-      trim: true,
+      type: DataTypes.STRING,
+      allowNull: false,
+      validate: {
+        notEmpty: true,
+      },
+      set(value) {
+        this.setDataValue("fullName", value?.trim());
+      },
     },
     email: {
-      type: String,
-      required: [true, "Vui lòng nhập email"],
+      type: DataTypes.STRING,
+      allowNull: false,
       unique: true,
-      lowercase: true,
-      match: [/^\S+@\S+\.\S+$/, "Email không hợp lệ"],
+      validate: {
+        isEmail: true,
+        notEmpty: true,
+      },
+      set(value) {
+        this.setDataValue("email", value?.trim().toLowerCase());
+      },
     },
     phone: {
-      type: String,
-      trim: true,
-      match: [/^[0-9]{10,11}$/, "Số điện thoại không hợp lệ"],
+      type: DataTypes.STRING,
+      allowNull: true,
+      validate: {
+        is: /^[0-9]{10,11}$/,
+      },
     },
     role: {
-      type: String,
-      enum: Object.values(USER_ROLES),
-      default: USER_ROLES.WAREHOUSE_KEEPER,
-      required: true,
+      type: DataTypes.ENUM(...Object.values(USER_ROLES)),
+      allowNull: false,
+      defaultValue: USER_ROLES.WAREHOUSE_KEEPER,
     },
-    warehouse: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "Warehouse",
+    warehouseId: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      references: {
+        model: "Warehouses",
+        key: "id",
+      },
     },
     avatar: {
-      type: String,
-      default: null,
+      type: DataTypes.STRING,
+      allowNull: true,
     },
     isActive: {
-      type: Boolean,
-      default: true,
+      type: DataTypes.BOOLEAN,
+      defaultValue: true,
     },
     lastLogin: {
-      type: Date,
+      type: DataTypes.DATE,
+      allowNull: true,
     },
     refreshToken: {
-      type: String,
-      select: false,
+      type: DataTypes.TEXT,
+      allowNull: true,
     },
   },
   {
-    timestamps: true,
+    tableName: "Users",
+    hooks: {
+      beforeCreate: async (user) => {
+        if (user.password) {
+          const salt = await bcrypt.genSalt(10);
+          user.password = await bcrypt.hash(user.password, salt);
+        }
+      },
+      beforeUpdate: async (user) => {
+        if (user.changed("password")) {
+          const salt = await bcrypt.genSalt(10);
+          user.password = await bcrypt.hash(user.password, salt);
+        }
+      },
+    },
   }
 );
 
-// Index để tăng tốc tìm kiếm
-// username và email đã có unique: true nên không cần index riêng
-userSchema.index({ role: 1 });
-
-// Hash password trước khi save
-userSchema.pre("save", async function () {
-  // Chỉ hash password nếu password được thay đổi
-  if (!this.isModified("password")) {
-    return;
-  }
-
-  const salt = await bcrypt.genSalt(10);
-  this.password = await bcrypt.hash(this.password, salt);
-});
-
 // Method so sánh password
-userSchema.methods.comparePassword = async function (candidatePassword) {
+User.prototype.comparePassword = async function (candidatePassword) {
   return await bcrypt.compare(candidatePassword, this.password);
 };
 
-// Ẩn thông tin nhạy cảm khi chuyển sang JSON
-userSchema.methods.toJSON = function () {
-  const obj = this.toObject();
-  delete obj.password;
-  delete obj.refreshToken;
-  return obj;
+// Method để ẩn thông tin nhạy cảm
+User.prototype.toJSON = function () {
+  const values = { ...this.get() };
+  delete values.password;
+  delete values.refreshToken;
+  return values;
 };
 
-module.exports = mongoose.model("User", userSchema);
+module.exports = User;

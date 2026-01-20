@@ -1,4 +1,5 @@
-const Workshop = require("../models/Workshop");
+const { Workshop } = require("../models");
+const { Op } = require("sequelize");
 const {
   successResponse,
   errorResponse,
@@ -9,33 +10,36 @@ const { asyncHandler } = require("../middleware/errorHandler");
 
 const getAll = asyncHandler(async (req, res) => {
   const { page = 1, limit = 10, search, isActive } = req.query;
-  const query = {};
+  const where = {};
+  
   if (search) {
-    query.$or = [
-      { code: { $regex: search, $options: "i" } },
-      { name: { $regex: search, $options: "i" } },
+    where[Op.or] = [
+      { code: { [Op.like]: `%${search}%` } },
+      { name: { [Op.like]: `%${search}%` } },
     ];
   }
   if (isActive !== undefined) {
-    query.isActive = isActive === "true";
+    where.isActive = isActive === "true";
   }
 
-  const workshops = await Workshop.find(query)
-    .limit(limit * 1)
-    .skip((page - 1) * limit)
-    .sort({ createdAt: -1 });
+  const offset = (page - 1) * limit;
+  const { count, rows: workshops } = await Workshop.findAndCountAll({
+    where,
+    limit: parseInt(limit),
+    offset: parseInt(offset),
+    order: [["createdAt", "DESC"]],
+  });
 
-  const total = await Workshop.countDocuments(query);
   return successResponse(res, {
     workshops,
-    totalPages: Math.ceil(total / limit),
-    currentPage: page,
-    total,
+    totalPages: Math.ceil(count / limit),
+    currentPage: parseInt(page),
+    total: count,
   });
 });
 
 const getById = asyncHandler(async (req, res) => {
-  const workshop = await Workshop.findById(req.params.id);
+  const workshop = await Workshop.findByPk(req.params.id);
   if (!workshop) {
     return errorResponse(
       res,
@@ -52,10 +56,7 @@ const create = asyncHandler(async (req, res) => {
 });
 
 const update = asyncHandler(async (req, res) => {
-  const workshop = await Workshop.findByIdAndUpdate(req.params.id, req.body, {
-    new: true,
-    runValidators: true,
-  });
+  const workshop = await Workshop.findByPk(req.params.id);
   if (!workshop) {
     return errorResponse(
       res,
@@ -63,11 +64,13 @@ const update = asyncHandler(async (req, res) => {
       HTTP_STATUS.NOT_FOUND
     );
   }
+
+  await workshop.update(req.body);
   return successResponse(res, workshop);
 });
 
 const deleteWorkshop = asyncHandler(async (req, res) => {
-  const workshop = await Workshop.findById(req.params.id);
+  const workshop = await Workshop.findByPk(req.params.id);
   if (!workshop) {
     return errorResponse(
       res,
@@ -75,7 +78,7 @@ const deleteWorkshop = asyncHandler(async (req, res) => {
       HTTP_STATUS.NOT_FOUND
     );
   }
-  await workshop.deleteOne();
+  await workshop.destroy();
   return successResponse(res, null, "Xóa phân xưởng thành công");
 });
 

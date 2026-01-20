@@ -1,174 +1,198 @@
-const mongoose = require("mongoose");
+const { DataTypes } = require("sequelize");
+const { sequelize } = require("../config/database");
 const { GOODS_RECEIPT_STATUS } = require("../config/constant");
 
-const goodsReceiptSchema = new mongoose.Schema(
+const GoodsReceipt = sequelize.define(
+  "GoodsReceipt",
   {
-    code: {
-      type: String,
-      required: [true, "Vui lòng nhập số phiếu nhập"],
-      unique: true,
-      trim: true,
-      uppercase: true,
+    id: {
+      type: DataTypes.INTEGER,
+      primaryKey: true,
+      autoIncrement: true,
     },
-    warehouse: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "Warehouse",
-      required: [true, "Vui lòng chọn kho nhập"],
+    code: {
+      type: DataTypes.STRING,
+      allowNull: false,
+      unique: true,
+      validate: {
+        notEmpty: true,
+      },
+      set(value) {
+        this.setDataValue("code", value?.trim().toUpperCase());
+      },
+    },
+    warehouseId: {
+      type: DataTypes.INTEGER,
+      allowNull: false,
+      references: {
+        model: "Warehouses",
+        key: "id",
+      },
     },
     receiptDate: {
-      type: Date,
-      default: Date.now,
-      required: true,
+      type: DataTypes.DATE,
+      allowNull: false,
+      defaultValue: DataTypes.NOW,
     },
-    // Nguồn nhập: từ nhà cung cấp hoặc từ phân xưởng sản xuất
     sourceType: {
-      type: String,
-      enum: ["SUPPLIER", "WORKSHOP"],
-      required: true,
+      type: DataTypes.ENUM("SUPPLIER", "WORKSHOP"),
+      allowNull: false,
     },
-    supplier: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "Supplier",
+    supplierId: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      references: {
+        model: "Suppliers",
+        key: "id",
+      },
     },
-    workshop: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "Workshop",
+    workshopId: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      references: {
+        model: "Workshops",
+        key: "id",
+      },
     },
-    // Đối với kho thành phẩm nhập từ phân xưởng: có kiểm tra nhà máy
     factoryInspection: {
-      type: Boolean,
-      default: false,
+      type: DataTypes.BOOLEAN,
+      defaultValue: false,
     },
     factoryInspector: {
-      type: String,
-      trim: true,
+      type: DataTypes.STRING,
+      allowNull: true,
     },
     factoryInspectionDate: {
-      type: Date,
+      type: DataTypes.DATE,
+      allowNull: true,
     },
-    purchaseOrder: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "PurchaseOrder",
+    purchaseOrderId: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      references: {
+        model: "PurchaseOrders",
+        key: "id",
+      },
     },
-    // Đối với kho thành phẩm nhập từ phân xưởng: có thể liên kết với lệnh sản xuất
-    productionOrder: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "ProductionOrder",
+    productionOrderId: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      references: {
+        model: "ProductionOrders",
+        key: "id",
+      },
     },
     deliveryPerson: {
-      type: String,
-      required: [true, "Vui lòng nhập họ tên người giao"],
-      trim: true,
+      type: DataTypes.STRING,
+      allowNull: false,
+      validate: {
+        notEmpty: true,
+      },
+      set(value) {
+        this.setDataValue("deliveryPerson", value?.trim());
+      },
     },
     deliveryUnit: {
-      type: String,
-      trim: true,
+      type: DataTypes.STRING,
+      allowNull: true,
     },
     contractNumber: {
-      type: String,
-      trim: true,
+      type: DataTypes.STRING,
+      allowNull: true,
     },
-    items: [
-      {
-        product: {
-          type: mongoose.Schema.Types.ObjectId,
-          ref: "Product",
-          required: true,
-        },
-        quantity: {
-          type: Number,
-          required: true,
-          min: [1, "Số lượng phải lớn hơn 0"],
-        },
-        price: {
-          type: Number,
-          required: true,
-          min: [0, "Đơn giá phải lớn hơn hoặc bằng 0"],
-        },
-        amount: {
-          type: Number,
-          required: true,
-        },
-        note: String,
-      },
-    ],
+    items: {
+      type: DataTypes.JSON,
+      allowNull: false,
+      defaultValue: [],
+    },
     totalAmount: {
-      type: Number,
-      required: true,
-      min: 0,
+      type: DataTypes.DECIMAL(15, 2),
+      allowNull: false,
+      validate: {
+        min: 0,
+      },
     },
     status: {
-      type: String,
-      enum: Object.values(GOODS_RECEIPT_STATUS),
-      default: GOODS_RECEIPT_STATUS.DRAFT,
+      type: DataTypes.ENUM(...Object.values(GOODS_RECEIPT_STATUS)),
+      allowNull: false,
+      defaultValue: GOODS_RECEIPT_STATUS.DRAFT,
     },
-    createdBy: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "User",
-      required: true,
+    createdById: {
+      type: DataTypes.INTEGER,
+      allowNull: false,
+      references: {
+        model: "Users",
+        key: "id",
+      },
     },
-    confirmedBy: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "User",
+    confirmedById: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      references: {
+        model: "Users",
+        key: "id",
+      },
     },
     confirmedDate: {
-      type: Date,
+      type: DataTypes.DATE,
+      allowNull: true,
     },
-    keeper: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "User",
+    keeperId: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      references: {
+        model: "Users",
+        key: "id",
+      },
     },
     note: {
-      type: String,
-      trim: true,
+      type: DataTypes.TEXT,
+      allowNull: true,
     },
-    attachments: [
-      {
-        fileName: String,
-        fileUrl: String,
-        uploadDate: Date,
-      },
-    ],
+    attachments: {
+      type: DataTypes.JSON,
+      allowNull: true,
+      defaultValue: [],
+    },
   },
   {
-    timestamps: true,
+    tableName: "GoodsReceipts",
+    indexes: [
+      { fields: ["warehouseId"] },
+      { fields: ["supplierId"] },
+      { fields: ["purchaseOrderId"] },
+      { fields: ["productionOrderId"] },
+      { fields: ["status"] },
+      { fields: ["receiptDate"] },
+      { fields: ["code"], unique: true },
+    ],
+    hooks: {
+      beforeSave: async (receipt) => {
+        // Xử lý các trường ObjectId rỗng
+        if (receipt.purchaseOrderId === "" || receipt.purchaseOrderId === null) {
+          receipt.purchaseOrderId = null;
+        }
+        if (receipt.productionOrderId === "" || receipt.productionOrderId === null) {
+          receipt.productionOrderId = null;
+        }
+        if (receipt.supplierId === "" || receipt.supplierId === null) {
+          receipt.supplierId = null;
+        }
+
+        // Tính tổng tiền
+        if (receipt.items && Array.isArray(receipt.items) && receipt.items.length > 0) {
+          receipt.totalAmount = receipt.items.reduce((total, item) => {
+            if (!item.amount && item.quantity && item.price) {
+              item.amount = item.quantity * item.price;
+            }
+            return total + (parseFloat(item.amount) || 0);
+          }, 0);
+        } else {
+          receipt.totalAmount = 0;
+        }
+      },
+    },
   }
 );
 
-// Index
-// code đã có unique: true nên không cần index riêng
-goodsReceiptSchema.index({ warehouse: 1 });
-goodsReceiptSchema.index({ supplier: 1 });
-goodsReceiptSchema.index({ purchaseOrder: 1 });
-goodsReceiptSchema.index({ productionOrder: 1 });
-goodsReceiptSchema.index({ status: 1 });
-goodsReceiptSchema.index({ receiptDate: -1 });
-
-// Tính tổng tiền và xử lý dữ liệu trước khi save
-goodsReceiptSchema.pre("save", async function () {
-  // Xử lý các trường ObjectId rỗng - chuyển thành undefined
-  if (this.purchaseOrder === "" || this.purchaseOrder === null) {
-    this.purchaseOrder = undefined;
-  }
-  if (this.productionOrder === "" || this.productionOrder === null) {
-    this.productionOrder = undefined;
-  }
-  if (this.supplier === "" || this.supplier === null) {
-    this.supplier = undefined;
-  }
-
-  // Tính tổng tiền
-  if (this.items && this.items.length > 0) {
-    this.totalAmount = this.items.reduce((total, item) => {
-      // Đảm bảo amount được tính nếu chưa có
-      if (!item.amount && item.quantity && item.price) {
-        item.amount = item.quantity * item.price;
-      }
-      return total + (item.amount || 0);
-    }, 0);
-  } else {
-    this.totalAmount = 0;
-  }
-});
-
-module.exports = mongoose.model("GoodsReceipt", goodsReceiptSchema);
+module.exports = GoodsReceipt;

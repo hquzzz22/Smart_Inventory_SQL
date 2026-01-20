@@ -1,60 +1,74 @@
-const mongoose = require("mongoose");
+const { DataTypes } = require("sequelize");
+const { sequelize } = require("../config/database");
 
-const workshopSchema = new mongoose.Schema(
+const Workshop = sequelize.define(
+  "Workshop",
   {
+    id: {
+      type: DataTypes.INTEGER,
+      primaryKey: true,
+      autoIncrement: true,
+    },
     code: {
-      type: String,
-      required: [true, "Vui lòng nhập mã phân xưởng"],
+      type: DataTypes.STRING,
+      allowNull: false,
       unique: true,
-      trim: true,
-      uppercase: true,
+      validate: {
+        notEmpty: true,
+      },
+      set(value) {
+        this.setDataValue("code", value?.trim().toUpperCase());
+      },
     },
     name: {
-      type: String,
-      required: [true, "Vui lòng nhập tên phân xưởng"],
-      trim: true,
+      type: DataTypes.STRING,
+      allowNull: false,
+      validate: {
+        notEmpty: true,
+      },
+      set(value) {
+        this.setDataValue("name", value?.trim());
+      },
     },
     address: {
-      type: String,
-      required: [true, "Vui lòng nhập địa chỉ"],
-      trim: true,
+      type: DataTypes.STRING,
+      allowNull: false,
+      validate: {
+        notEmpty: true,
+      },
+      set(value) {
+        this.setDataValue("address", value?.trim());
+      },
     },
     phone: {
-      type: String,
-      trim: true,
-      match: [/^[0-9]{10,11}$/, "Số điện thoại không hợp lệ"],
+      type: DataTypes.STRING,
+      allowNull: true,
+      validate: {
+        is: /^[0-9]{10,11}$/,
+      },
     },
     manager: {
-      name: {
-        type: String,
-        trim: true,
-      },
-      phone: {
-        type: String,
-        trim: true,
-      },
-      email: {
-        type: String,
-        trim: true,
-        lowercase: true,
-      },
+      type: DataTypes.JSON,
+      allowNull: true,
+      defaultValue: {},
     },
     description: {
-      type: String,
-      trim: true,
+      type: DataTypes.TEXT,
+      allowNull: true,
     },
     isActive: {
-      type: Boolean,
-      default: true,
+      type: DataTypes.BOOLEAN,
+      defaultValue: true,
     },
   },
   {
-    timestamps: true,
+    tableName: "Workshops",
+    indexes: [
+      { fields: ["name"] },
+      { fields: ["isActive"] },
+      { fields: ["code"], unique: true },
+    ],
   }
 );
 
-// Index
-workshopSchema.index({ name: "text" });
-workshopSchema.index({ isActive: 1 });
-
-module.exports = mongoose.model("Workshop", workshopSchema);
+module.exports = Workshop;

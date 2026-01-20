@@ -1,205 +1,229 @@
-const mongoose = require("mongoose");
+const { DataTypes } = require("sequelize");
+const { sequelize } = require("../config/database");
 const { GOODS_ISSUE_STATUS, PAYMENT_STATUS } = require("../config/constant");
 
-const goodsIssueSchema = new mongoose.Schema(
+const GoodsIssue = sequelize.define(
+  "GoodsIssue",
   {
-    code: {
-      type: String,
-      required: [true, "Vui lòng nhập số phiếu xuất"],
-      unique: true,
-      trim: true,
-      uppercase: true,
+    id: {
+      type: DataTypes.INTEGER,
+      primaryKey: true,
+      autoIncrement: true,
     },
-    warehouse: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "Warehouse",
-      required: [true, "Vui lòng chọn kho xuất"],
+    code: {
+      type: DataTypes.STRING,
+      allowNull: false,
+      unique: true,
+      validate: {
+        notEmpty: true,
+      },
+      set(value) {
+        this.setDataValue("code", value?.trim().toUpperCase());
+      },
+    },
+    warehouseId: {
+      type: DataTypes.INTEGER,
+      allowNull: false,
+      references: {
+        model: "Warehouses",
+        key: "id",
+      },
     },
     issueDate: {
-      type: Date,
-      default: Date.now,
-      required: true,
+      type: DataTypes.DATE,
+      allowNull: false,
+      defaultValue: DataTypes.NOW,
     },
-    // Đích xuất: cho sản xuất hoặc bán hàng
     issueType: {
-      type: String,
-      enum: ["PRODUCTION", "SALE"],
-      required: true,
+      type: DataTypes.ENUM("PRODUCTION", "SALE"),
+      allowNull: false,
     },
-    // Nếu là xuất bán hàng
-    agent: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "Agent",
+    agentId: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      references: {
+        model: "Agents",
+        key: "id",
+      },
     },
-    // Nếu là xuất cho sản xuất (lệnh sản xuất từ ban giám đốc)
-    productionOrder: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "ProductionOrder",
+    productionOrderId: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      references: {
+        model: "ProductionOrders",
+        key: "id",
+      },
     },
-    // Nếu là xuất bán hàng (lệnh từ phòng kinh doanh)
     salesOrder: {
-      type: String,
-      trim: true,
+      type: DataTypes.STRING,
+      allowNull: true,
     },
     salesOrderDate: {
-      type: Date,
+      type: DataTypes.DATE,
+      allowNull: true,
     },
     receiver: {
-      type: String,
-      required: [true, "Vui lòng nhập họ tên người nhận"],
-      trim: true,
+      type: DataTypes.STRING,
+      allowNull: false,
+      validate: {
+        notEmpty: true,
+      },
+      set(value) {
+        this.setDataValue("receiver", value?.trim());
+      },
     },
     receiverAddress: {
-      type: String,
-      trim: true,
+      type: DataTypes.STRING,
+      allowNull: true,
     },
     receiverPhone: {
-      type: String,
-      trim: true,
+      type: DataTypes.STRING,
+      allowNull: true,
     },
     contractNumber: {
-      type: String,
-      trim: true,
+      type: DataTypes.STRING,
+      allowNull: true,
     },
-    items: [
-      {
-        product: {
-          type: mongoose.Schema.Types.ObjectId,
-          ref: "Product",
-          required: true,
-        },
-        quantity: {
-          type: Number,
-          required: true,
-          min: [1, "Số lượng phải lớn hơn 0"],
-        },
-        price: {
-          type: Number,
-          required: true,
-          min: [0, "Đơn giá phải lớn hơn hoặc bằng 0"],
-        },
-        amount: {
-          type: Number,
-          required: true,
-        },
-        note: String,
-      },
-    ],
+    items: {
+      type: DataTypes.JSON,
+      allowNull: false,
+      defaultValue: [],
+    },
     totalAmount: {
-      type: Number,
-      required: true,
-      min: 0,
+      type: DataTypes.DECIMAL(15, 2),
+      allowNull: false,
+      validate: {
+        min: 0,
+      },
     },
-    // Chiết khấu thương mại (nếu thanh toán ngay)
     discount: {
-      type: Number,
-      default: 0,
-      min: 0,
+      type: DataTypes.DECIMAL(5, 2),
+      defaultValue: 0,
+      validate: {
+        min: 0,
+      },
     },
     discountAmount: {
-      type: Number,
-      default: 0,
-      min: 0,
+      type: DataTypes.DECIMAL(15, 2),
+      defaultValue: 0,
+      validate: {
+        min: 0,
+      },
     },
     finalAmount: {
-      type: Number,
-      required: true,
-      min: 0,
+      type: DataTypes.DECIMAL(15, 2),
+      allowNull: false,
+      validate: {
+        min: 0,
+      },
     },
-    // Thanh toán
     paymentStatus: {
-      type: String,
-      enum: Object.values(PAYMENT_STATUS),
-      default: PAYMENT_STATUS.UNPAID,
+      type: DataTypes.ENUM(...Object.values(PAYMENT_STATUS)),
+      allowNull: false,
+      defaultValue: PAYMENT_STATUS.UNPAID,
     },
     paidAmount: {
-      type: Number,
-      default: 0,
-      min: 0,
+      type: DataTypes.DECIMAL(15, 2),
+      defaultValue: 0,
+      validate: {
+        min: 0,
+      },
     },
     paymentDate: {
-      type: Date,
+      type: DataTypes.DATE,
+      allowNull: true,
     },
     status: {
-      type: String,
-      enum: Object.values(GOODS_ISSUE_STATUS),
-      default: GOODS_ISSUE_STATUS.DRAFT,
+      type: DataTypes.ENUM(...Object.values(GOODS_ISSUE_STATUS)),
+      allowNull: false,
+      defaultValue: GOODS_ISSUE_STATUS.DRAFT,
     },
-    createdBy: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "User",
-      required: true,
+    createdById: {
+      type: DataTypes.INTEGER,
+      allowNull: false,
+      references: {
+        model: "Users",
+        key: "id",
+      },
     },
-    approvedBy: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "User",
+    approvedById: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      references: {
+        model: "Users",
+        key: "id",
+      },
     },
     approvedDate: {
-      type: Date,
+      type: DataTypes.DATE,
+      allowNull: true,
     },
-    keeper: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "User",
+    keeperId: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      references: {
+        model: "Users",
+        key: "id",
+      },
     },
     note: {
-      type: String,
-      trim: true,
+      type: DataTypes.TEXT,
+      allowNull: true,
     },
-    attachments: [
-      {
-        fileName: String,
-        fileUrl: String,
-        uploadDate: Date,
-      },
-    ],
+    attachments: {
+      type: DataTypes.JSON,
+      allowNull: true,
+      defaultValue: [],
+    },
   },
   {
-    timestamps: true,
+    tableName: "GoodsIssues",
+    indexes: [
+      { fields: ["warehouseId"] },
+      { fields: ["agentId"] },
+      { fields: ["status"] },
+      { fields: ["paymentStatus"] },
+      { fields: ["issueDate"] },
+      { fields: ["code"], unique: true },
+    ],
+    hooks: {
+      beforeSave: async (issue) => {
+        // Tính tổng tiền
+        if (issue.items && Array.isArray(issue.items) && issue.items.length > 0) {
+          issue.totalAmount = issue.items.reduce((total, item) => {
+            if (!item.amount && item.quantity && item.price) {
+              item.amount = item.quantity * item.price;
+            }
+            return total + (parseFloat(item.amount) || 0);
+          }, 0);
+        } else {
+          issue.totalAmount = 0;
+        }
+
+        // Tính chiết khấu
+        issue.discountAmount = issue.totalAmount * ((parseFloat(issue.discount) || 0) / 100);
+
+        // Tính tổng cuối cùng
+        issue.finalAmount = issue.totalAmount - issue.discountAmount;
+
+        // Cập nhật trạng thái thanh toán
+        const paidAmount = parseFloat(issue.paidAmount) || 0;
+        const finalAmount = parseFloat(issue.finalAmount) || 0;
+        if (paidAmount >= finalAmount) {
+          issue.paymentStatus = PAYMENT_STATUS.PAID;
+        } else if (paidAmount > 0) {
+          issue.paymentStatus = PAYMENT_STATUS.PARTIAL;
+        } else {
+          issue.paymentStatus = PAYMENT_STATUS.UNPAID;
+        }
+
+        // Xử lý các trường ObjectId rỗng
+        if (issue.agentId === "" || issue.agentId === null) {
+          issue.agentId = null;
+        }
+      },
+    },
   }
 );
 
-// Index
-// code đã có unique: true nên không cần index riêng
-goodsIssueSchema.index({ warehouse: 1 });
-goodsIssueSchema.index({ agent: 1 });
-goodsIssueSchema.index({ status: 1 });
-goodsIssueSchema.index({ paymentStatus: 1 });
-goodsIssueSchema.index({ issueDate: -1 });
-
-// Tính toán trước khi save
-goodsIssueSchema.pre("save", async function () {
-  // Tính tổng tiền
-  if (this.items && this.items.length > 0) {
-    this.totalAmount = this.items.reduce((total, item) => {
-      // Đảm bảo amount được tính nếu chưa có
-      if (!item.amount && item.quantity && item.price) {
-        item.amount = item.quantity * item.price;
-      }
-      return total + (item.amount || 0);
-    }, 0);
-  } else {
-    this.totalAmount = 0;
-  }
-
-  // Tính chiết khấu
-  this.discountAmount = this.totalAmount * ((this.discount || 0) / 100);
-
-  // Tính tổng cuối cùng
-  this.finalAmount = this.totalAmount - this.discountAmount;
-
-  // Cập nhật trạng thái thanh toán
-  if (this.paidAmount >= this.finalAmount) {
-    this.paymentStatus = PAYMENT_STATUS.PAID;
-  } else if (this.paidAmount > 0) {
-    this.paymentStatus = PAYMENT_STATUS.PARTIAL;
-  } else {
-    this.paymentStatus = PAYMENT_STATUS.UNPAID;
-  }
-
-  // Xử lý các trường ObjectId rỗng
-  if (this.agent === "" || this.agent === null) {
-    this.agent = undefined;
-  }
-});
-
-module.exports = mongoose.model("GoodsIssue", goodsIssueSchema);
+module.exports = GoodsIssue;
