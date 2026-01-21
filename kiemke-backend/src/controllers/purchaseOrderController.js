@@ -333,15 +333,14 @@ const update = asyncHandler(async (req, res) => {
     return errorResponse(res, "Không tìm thấy đơn đặt hàng", HTTP_STATUS.NOT_FOUND);
   }
 
-  // Phân quyền sửa: ADMIN được sửa mọi trạng thái; role khác chỉ sửa khi DRAFT/PENDING
+  // Phân quyền sửa: ADMIN được sửa mọi trạng thái; role khác chỉ sửa khi PENDING
   if (
     req.user?.role !== "ADMIN" &&
-    order.status !== "DRAFT" &&
     order.status !== "PENDING"
   ) {
     return errorResponse(
       res,
-      "Chỉ có thể chỉnh sửa đơn đặt hàng ở trạng thái 'Nháp' hoặc 'Chờ xử lý'",
+      "Chỉ có thể chỉnh sửa đơn đặt hàng ở trạng thái 'Chờ xử lý'",
       HTTP_STATUS.FORBIDDEN
     );
   }
@@ -399,15 +398,14 @@ const deleteOrder = asyncHandler(async (req, res) => {
     return errorResponse(res, "Không tìm thấy đơn đặt hàng", HTTP_STATUS.NOT_FOUND);
   }
 
-  // Phân quyền xóa: ADMIN được xóa mọi trạng thái; role khác chỉ xóa khi DRAFT/PENDING
+  // Phân quyền xóa: ADMIN được xóa mọi trạng thái; role khác chỉ xóa khi PENDING
   if (
     req.user?.role !== "ADMIN" &&
-    order.status !== "DRAFT" &&
     order.status !== "PENDING"
   ) {
     return errorResponse(
       res,
-      "Chỉ có thể xóa đơn đặt hàng ở trạng thái 'Nháp' hoặc 'Chờ xử lý'",
+      "Chỉ có thể xóa đơn đặt hàng ở trạng thái 'Chờ xử lý'",
       HTTP_STATUS.FORBIDDEN
     );
   }
@@ -421,11 +419,11 @@ const approve = asyncHandler(async (req, res) => {
     return errorResponse(res, "Không tìm thấy đơn đặt hàng", HTTP_STATUS.NOT_FOUND);
   }
 
-  // Chỉ duyệt được khi status là PENDING hoặc DRAFT
+  // Chỉ duyệt được khi status là PENDING (hoặc DRAFT cho dữ liệu cũ)
   if (order.status !== "PENDING" && order.status !== "DRAFT") {
     return errorResponse(
       res,
-      "Chỉ có thể duyệt đơn đặt hàng ở trạng thái 'Chờ xử lý' hoặc 'Nháp'",
+      "Chỉ có thể duyệt đơn đặt hàng ở trạng thái 'Chờ xử lý'",
       HTTP_STATUS.BAD_REQUEST
     );
   }

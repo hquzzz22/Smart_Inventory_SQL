@@ -15,12 +15,9 @@ const ORDER_TYPES = [
 ];
 
 const ORDER_STATUS = [
-  { value: "DRAFT", label: "Nháp" },
   { value: "PENDING", label: "Chờ xử lý" },
   { value: "APPROVED", label: "Đã duyệt" },
-  { value: "ORDERED", label: "Đã đặt hàng" },
   { value: "RECEIVED", label: "Đã nhận hàng" },
-  { value: "CANCELLED", label: "Đã hủy" },
 ];
 
 export default function PurchaseOrders() {
@@ -44,7 +41,7 @@ export default function PurchaseOrders() {
     orderDate: new Date().toISOString().split("T")[0],
     expectedDate: "",
     items: [],
-    status: "DRAFT", // Mặc định DRAFT, khi tạo sẽ chuyển sang PENDING để chờ duyệt
+    status: "PENDING", // Mặc định là Chờ xử lý
     note: "",
   });
   const [errors, setErrors] = useState({});
@@ -139,7 +136,11 @@ export default function PurchaseOrders() {
           amount: item.amount || 0,
           note: item.note || "",
         })),
-        status: order.status || "PENDING",
+        // Chỉ cho phép 3 trạng thái: PENDING, APPROVED, RECEIVED
+        // Nếu status cũ không hợp lệ, chuyển về PENDING
+        status: ["PENDING", "APPROVED", "RECEIVED"].includes(order.status) 
+          ? order.status 
+          : "PENDING",
         note: order.note || "",
       });
     } else {
@@ -156,7 +157,7 @@ export default function PurchaseOrders() {
         orderDate: new Date().toISOString().split("T")[0],
         expectedDate: "",
         items: [],
-        status: "DRAFT", // Mặc định DRAFT, khi tạo sẽ chuyển sang PENDING để chờ duyệt
+        status: "PENDING", // Mặc định là Chờ xử lý
         note: "",
       });
     }
@@ -177,7 +178,7 @@ export default function PurchaseOrders() {
       orderDate: new Date().toISOString().split("T")[0],
       expectedDate: "",
       items: [],
-      status: "DRAFT", // Mặc định DRAFT
+      status: "PENDING", // Mặc định là Chờ xử lý
       note: "",
     });
     setErrors({});
@@ -295,7 +296,8 @@ export default function PurchaseOrders() {
           amount: Number(item.amount),
           note: item.note.trim() || undefined,
         })),
-        status: formData.status,
+        // Khi tạo mới luôn là PENDING, khi sửa giữ nguyên trạng thái hiện tại
+        status: editingOrder ? formData.status : "PENDING",
         note: formData.note.trim() || undefined,
       };
 
@@ -414,9 +416,7 @@ export default function PurchaseOrders() {
             className={`px-2 py-1 rounded text-xs ${
               value === "APPROVED" || value === "RECEIVED"
                 ? "bg-green-100 text-green-800"
-                : value === "CANCELLED"
-                ? "bg-red-100 text-red-800"
-                : value === "PENDING" || value === "ORDERED"
+                : value === "PENDING"
                 ? "bg-yellow-100 text-yellow-800"
                 : "bg-gray-100 text-gray-800"
             }`}
@@ -662,20 +662,11 @@ export default function PurchaseOrders() {
                   setFormData({ ...formData, status: e.target.value })
                 }
                 options={ORDER_STATUS}
-                disabled={
-                  !!editingOrder && 
-                  user?.role !== "ADMIN" && 
-                  (editingOrder.status === "APPROVED" || editingOrder.status === "ORDERED" || editingOrder.status === "RECEIVED")
-                }
+                disabled={!editingOrder}
               />
               {!editingOrder && (
                 <p className="text-sm text-gray-500 mt-1">
-                  Đơn đặt hàng mới sẽ tự động chuyển sang trạng thái "Chờ xử lý" để chờ duyệt
-                </p>
-              )}
-              {editingOrder && user?.role === "ADMIN" && (
-                <p className="text-sm text-blue-600 mt-1">
-                  ⚠️ Bạn đang chỉnh sửa đơn đã duyệt. Có thể thay đổi trạng thái hoặc xóa đơn.
+                  Đơn đặt hàng mới sẽ tự động ở trạng thái "Chờ xử lý"
                 </p>
               )}
             </div>
@@ -730,14 +721,26 @@ export default function PurchaseOrders() {
                           updateItem(index, "product", e.target.value)
                         }
                         options={[
-                          { value: "", label: "Chọn sản phẩm" },
-                          ...products.map((p) => ({
-                            value: p._id,
-                            label: `${p.code} - ${p.name}`,
-                          })),
+                          { value: "", label: formData.warehouse ? "Chọn sản phẩm" : "Vui lòng chọn kho nhập trước" },
+                          ...products
+                            // Chỉ hiển thị sản phẩm thuộc kho nhập đã chọn
+                            .filter((p) => {
+                              if (!formData.warehouse) return false;
+                              const productWarehouseId =
+                                p.warehouseId ??
+                                (typeof p.warehouse === "object"
+                                  ? (p.warehouse?.id ?? p.warehouse?._id)
+                                  : p.warehouse);
+                              return String(productWarehouseId) === String(formData.warehouse);
+                            })
+                            .map((p) => ({
+                              value: p._id ?? p.id,
+                              label: `${p.code} - ${p.name}`,
+                            })),
                         ]}
                         error={errors[`items.${index}.product`]}
                         required
+                        disabled={!formData.warehouse}
                       />
 
                       <div className="grid grid-cols-2 gap-2">

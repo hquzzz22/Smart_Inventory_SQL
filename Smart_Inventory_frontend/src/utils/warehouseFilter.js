@@ -26,12 +26,12 @@ export const getFilteredWarehouses = (warehouses, user) => {
     const userWarehouseId = 
       typeof user.warehouse === "string" 
         ? user.warehouse 
-        : user.warehouse._id || user.warehouse;
+        : user.warehouse._id || user.warehouse.id || user.warehouse;
 
     // Filter chỉ kho được gán
     return warehouses.filter((warehouse) => {
-      const warehouseId = warehouse._id || warehouse;
-      return warehouseId === userWarehouseId;
+      const warehouseId = warehouse._id || warehouse.id || warehouse;
+      return String(warehouseId) === String(userWarehouseId);
     });
   }
 
@@ -66,9 +66,9 @@ export const canAccessWarehouse = (warehouseId, user) => {
     const userWarehouseId = 
       typeof user.warehouse === "string" 
         ? user.warehouse 
-        : user.warehouse._id || user.warehouse;
+        : user.warehouse._id || user.warehouse.id || user.warehouse;
 
-    return warehouseId === userWarehouseId;
+    return String(warehouseId) === String(userWarehouseId);
   }
 
   // Các role khác có quyền truy cập tất cả kho

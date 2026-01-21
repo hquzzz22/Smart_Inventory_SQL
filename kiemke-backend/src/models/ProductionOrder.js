@@ -75,7 +75,8 @@ const ProductionOrder = sequelize.define(
     status: {
       type: DataTypes.ENUM(...Object.values(PRODUCTION_ORDER_STATUS)),
       allowNull: false,
-      defaultValue: PRODUCTION_ORDER_STATUS.DRAFT,
+      // Mặc định: Đã duyệt (APPROVED) theo yêu cầu
+      defaultValue: PRODUCTION_ORDER_STATUS.APPROVED,
     },
     createdById: {
       type: DataTypes.INTEGER,

@@ -39,7 +39,7 @@ export default function GoodsReceipts() {
     factoryInspector: "",
     factoryInspectionDate: "",
     items: [],
-    status: "DRAFT",
+    status: "PENDING",
     note: "",
   });
   const [errors, setErrors] = useState({});
@@ -229,7 +229,11 @@ export default function GoodsReceipts() {
           ? new Date(receipt.factoryInspectionDate).toISOString().split("T")[0]
           : "",
         items: normalizeItems(receipt.items),
-        status: receipt.status || "DRAFT",
+        // Chỉ cho phép 3 trạng thái: PENDING, CONFIRMED, COMPLETED
+        // Nếu status cũ không hợp lệ, chuyển về PENDING
+        status: ["PENDING", "CONFIRMED", "COMPLETED"].includes(receipt.status) 
+          ? receipt.status 
+          : "PENDING",
         note: receipt.note || "",
       });
     } else {
@@ -262,7 +266,7 @@ export default function GoodsReceipts() {
         factoryInspector: "",
         factoryInspectionDate: "",
         items: [],
-        status: "DRAFT",
+        status: "PENDING",
         note: "",
       });
     }
@@ -473,7 +477,8 @@ export default function GoodsReceipts() {
         ...formData,
         warehouseId: normalizedWarehouseId, // Map warehouse thành warehouseId
         totalAmount: calculateTotal(),
-        status: formData.status || "DRAFT",
+        // Khi tạo mới luôn là PENDING, khi sửa giữ nguyên trạng thái hiện tại
+        status: editingReceipt ? formData.status : "PENDING",
       };
 
       // Xóa trường warehouse cũ (frontend) để tránh conflict
@@ -1260,6 +1265,8 @@ export default function GoodsReceipts() {
                 options={[
                   { value: "", label: "Chọn đơn đặt hàng (tùy chọn)" },
                   ...purchaseOrders
+                    // Chỉ cho phép chọn đơn đã duyệt và chưa nhận hàng (mỗi đơn chỉ dùng cho 1 phiếu nhập)
+                    .filter((o) => o?.status === "APPROVED")
                     .filter(
                       (o) =>
                         !formData.warehouse ||
@@ -1470,12 +1477,11 @@ export default function GoodsReceipts() {
                 setFormData({ ...formData, status: e.target.value })
               }
               options={[
-                { value: "DRAFT", label: "Nháp" },
                 { value: "PENDING", label: "Chờ xác nhận" },
                 { value: "CONFIRMED", label: "Đã xác nhận" },
                 { value: "COMPLETED", label: "Hoàn thành" },
-                { value: "CANCELLED", label: "Đã hủy" },
               ]}
+              disabled
             />
           </div>
 

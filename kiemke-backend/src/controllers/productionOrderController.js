@@ -277,22 +277,29 @@ const update = asyncHandler(async (req, res) => {
     );
   }
 
-  // Chỉ Admin và Ban giám đốc mới được chỉnh sửa khi đã được duyệt hoặc đang sản xuất
+  // Chỉ Admin và Ban giám đốc mới được chỉnh sửa khi đã được duyệt hoặc hoàn thành
   if (
     (oldOrder.status === PRODUCTION_ORDER_STATUS.APPROVED ||
-      oldOrder.status === PRODUCTION_ORDER_STATUS.IN_PROGRESS ||
       oldOrder.status === PRODUCTION_ORDER_STATUS.COMPLETED) &&
     ![USER_ROLES.ADMIN, USER_ROLES.DIRECTOR].includes(req.user.role)
   ) {
     return errorResponse(
       res,
-      "Chỉ Admin hoặc Ban giám đốc mới có quyền chỉnh sửa lệnh sản xuất đã được duyệt hoặc đang thực hiện",
+      "Chỉ Admin hoặc Ban giám đốc mới có quyền chỉnh sửa lệnh sản xuất đã được duyệt hoặc hoàn thành",
       HTTP_STATUS.FORBIDDEN
     );
   }
 
   // Chuẩn bị dữ liệu
   const orderData = { ...req.body };
+
+  // Chỉ cho phép 3 trạng thái: PENDING, APPROVED, COMPLETED
+  if (orderData.status) {
+    const allowedStatuses = ["PENDING", "APPROVED", "COMPLETED"];
+    if (!allowedStatuses.includes(orderData.status)) {
+      delete orderData.status; // giữ nguyên trạng thái cũ nếu gửi lên không hợp lệ
+    }
+  }
 
   // Map workshop/workshopId từ payload
   if (orderData.workshop !== undefined) {
@@ -441,16 +448,15 @@ const deleteOrder = asyncHandler(async (req, res) => {
     );
   }
 
-  // Không cho phép xóa khi đã được duyệt (trừ ADMIN và Ban giám đốc)
+  // Không cho phép xóa khi đã được duyệt hoặc hoàn thành (trừ ADMIN và Ban giám đốc)
   if (
     (order.status === PRODUCTION_ORDER_STATUS.APPROVED ||
-      order.status === PRODUCTION_ORDER_STATUS.IN_PROGRESS ||
       order.status === PRODUCTION_ORDER_STATUS.COMPLETED) &&
     ![USER_ROLES.ADMIN, USER_ROLES.DIRECTOR].includes(req.user.role)
   ) {
     return errorResponse(
       res,
-      "Không thể xóa lệnh sản xuất đã được duyệt hoặc đang thực hiện",
+      "Không thể xóa lệnh sản xuất đã được duyệt hoặc hoàn thành",
       HTTP_STATUS.BAD_REQUEST
     );
   }

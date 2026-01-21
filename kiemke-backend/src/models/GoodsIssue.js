@@ -136,7 +136,8 @@ const GoodsIssue = sequelize.define(
     status: {
       type: DataTypes.ENUM(...Object.values(GOODS_ISSUE_STATUS)),
       allowNull: false,
-      defaultValue: GOODS_ISSUE_STATUS.DRAFT,
+      // Mặc định: Chờ duyệt
+      defaultValue: GOODS_ISSUE_STATUS.PENDING,
     },
     createdById: {
       type: DataTypes.INTEGER,

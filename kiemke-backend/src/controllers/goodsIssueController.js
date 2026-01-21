@@ -7,6 +7,7 @@ const {
   ProductionOrder,
   User,
 } = require("../models");
+const { generateGoodsIssueCode } = require("../utils/generateCode");
 const { Op } = require("sequelize");
 const {
   successResponse,
@@ -79,15 +80,26 @@ const findProductFromItem = async (item) => {
 
 // Chuẩn hóa items: đảm bảo có productId/product là ID, fallback tìm theo code, cập nhật lại issue nếu bổ sung được
 const normalizeIssueItemsProducts = async (issue) => {
-  if (!issue.items || !Array.isArray(issue.items)) {
+  // items có thể bị lưu sai kiểu (string JSON) từ dữ liệu cũ -> parse về array
+  let items = issue.items;
+  if (typeof items === "string") {
+    try {
+      const parsed = JSON.parse(items);
+      items = parsed;
+    } catch {
+      items = [];
+    }
+  }
+
+  if (!items || !Array.isArray(items)) {
     return { items: [], missing: [] };
   }
 
   const normalized = [];
   const missing = [];
 
-  for (let idx = 0; idx < issue.items.length; idx++) {
-    const item = issue.items[idx];
+  for (let idx = 0; idx < items.length; idx++) {
+    const item = items[idx];
     const product = await findProductFromItem(item);
     if (!product) {
       missing.push(idx);
@@ -102,7 +114,7 @@ const normalizeIssueItemsProducts = async (issue) => {
   }
 
   // Nếu có sản phẩm tìm được, cập nhật issue.items để các lần sau không phải normalize lại
-  if (missing.length < issue.items.length) {
+  if (missing.length < items.length) {
     await issue.update({ items: normalized });
   }
 
@@ -235,6 +247,20 @@ const getById = asyncHandler(async (req, res) => {
 });
 
 const create = asyncHandler(async (req, res) => {
+  // Tự động tạo code nếu không có hoặc rỗng
+  if (!req.body.code || (typeof req.body.code === "string" && req.body.code.trim() === "")) {
+    try {
+      req.body.code = await generateGoodsIssueCode(GoodsIssue);
+    } catch (codeError) {
+      console.error("Error generating goods issue code:", codeError);
+      return errorResponse(
+        res,
+        "Lỗi khi tạo mã phiếu xuất tự động: " + codeError.message,
+        HTTP_STATUS.INTERNAL_SERVER_ERROR
+      );
+    }
+  }
+
   // Kiểm tra quyền tạo phiếu xuất theo loại kho
   if (req.body.warehouseId) {
     const warehouse = await Warehouse.findByPk(req.body.warehouseId);
@@ -345,7 +371,8 @@ const create = asyncHandler(async (req, res) => {
   const issueData = {
     ...req.body,
     createdById: req.user.id,
-    status: req.body.status || GOODS_ISSUE_STATUS.DRAFT,
+    // Mặc định chuyển sang PENDING để chờ duyệt
+    status: req.body.status || GOODS_ISSUE_STATUS.PENDING,
   };
 
   // Xử lý các trường rỗng

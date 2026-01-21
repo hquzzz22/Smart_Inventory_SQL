@@ -10,12 +10,9 @@ import Select from "../components/Select";
 import { Plus, Edit, Trash2, X, CheckCircle, Eye, ChevronDown, ChevronUp } from "lucide-react";
 
 const ORDER_STATUS = [
-  { value: "DRAFT", label: "Nháp" },
   { value: "PENDING", label: "Chờ duyệt" },
   { value: "APPROVED", label: "Đã duyệt" },
-  { value: "IN_PROGRESS", label: "Đang sản xuất" },
   { value: "COMPLETED", label: "Hoàn thành" },
-  { value: "CANCELLED", label: "Đã hủy" },
 ];
 
 export default function ProductionOrders() {
@@ -41,7 +38,7 @@ export default function ProductionOrders() {
     orderDate: new Date().toISOString().split("T")[0],
     expectedDate: "",
     finishedProducts: [],
-    status: "APPROVED", // Mặc định APPROVED vì do ADMIN/DIRECTOR tạo
+    status: "APPROVED", // Mặc định Đã duyệt
     confirmedForFinishedProductInput: false,
     note: "",
   });
@@ -464,11 +461,11 @@ export default function ProductionOrders() {
         return (
           <span
             className={`px-2 py-1 rounded text-xs ${
-              value === "APPROVED" || value === "COMPLETED"
+              value === "APPROVED"
+                ? "bg-blue-100 text-blue-800"
+                : value === "COMPLETED"
                 ? "bg-green-100 text-green-800"
-                : value === "CANCELLED"
-                ? "bg-red-100 text-red-800"
-                : value === "PENDING" || value === "IN_PROGRESS"
+                : value === "PENDING"
                 ? "bg-yellow-100 text-yellow-800"
                 : "bg-gray-100 text-gray-800"
             }`}

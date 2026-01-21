@@ -106,30 +106,30 @@ const getAll = asyncHandler(async (req, res) => {
       {
         model: Warehouse,
         as: "warehouse",
-        attributes: ["name", "code"],
+        attributes: ["id", "name", "code", "type"],
       },
       {
         model: Supplier,
         as: "supplier",
-        attributes: ["name", "code"],
+        attributes: ["id", "name", "code"],
         required: false,
       },
       {
         model: Workshop,
         as: "workshop",
-        attributes: ["name", "code", "address", "phone"],
+        attributes: ["id", "name", "code", "address", "phone"],
         required: false,
       },
       {
         model: PurchaseOrder,
         as: "purchaseOrder",
-        attributes: ["code"],
+        attributes: ["id", "code"],
         required: false,
       },
       {
         model: ProductionOrder,
         as: "productionOrder",
-        attributes: ["code"],
+        attributes: ["id", "code"],
         required: false,
       },
       {
@@ -199,30 +199,30 @@ const getById = asyncHandler(async (req, res) => {
       {
         model: Warehouse,
         as: "warehouse",
-        attributes: ["name", "code"],
+        attributes: ["id", "name", "code", "type"],
       },
       {
         model: Supplier,
         as: "supplier",
-        attributes: ["name", "code"],
+        attributes: ["id", "name", "code"],
         required: false,
       },
       {
         model: Workshop,
         as: "workshop",
-        attributes: ["name", "code", "address", "phone"],
+        attributes: ["id", "name", "code", "address", "phone"],
         required: false,
       },
       {
         model: PurchaseOrder,
         as: "purchaseOrder",
-        attributes: ["code"],
+        attributes: ["id", "code"],
         required: false,
       },
       {
         model: ProductionOrder,
         as: "productionOrder",
-        attributes: ["code"],
+        attributes: ["id", "code"],
         required: false,
       },
       {
@@ -390,7 +390,8 @@ const create = asyncHandler(async (req, res) => {
   const receiptData = {
     ...req.body,
     createdById: req.user.id,
-    status: req.body.status || GOODS_RECEIPT_STATUS.DRAFT,
+    // Mặc định là PENDING khi tạo mới
+    status: req.body.status || GOODS_RECEIPT_STATUS.PENDING,
   };
 
   // Chuẩn hóa receiptDate thành Date object
@@ -443,6 +444,31 @@ const create = asyncHandler(async (req, res) => {
     receiptData.purchaseOrderId = parseInt(receiptData.purchaseOrderId);
     if (isNaN(receiptData.purchaseOrderId)) {
       return errorResponse(res, "purchaseOrderId không hợp lệ", HTTP_STATUS.BAD_REQUEST);
+    }
+
+    // Ràng buộc: 1 đơn đặt hàng chỉ được dùng trong 1 phiếu nhập
+    const existingByOrder = await GoodsReceipt.findOne({
+      where: { purchaseOrderId: receiptData.purchaseOrderId },
+    });
+    if (existingByOrder) {
+      return errorResponse(
+        res,
+        "Đơn đặt hàng này đã được sử dụng trong một phiếu nhập khác",
+        HTTP_STATUS.BAD_REQUEST
+      );
+    }
+
+    // Chỉ cho phép tạo phiếu nhập từ đơn đặt hàng đã duyệt và chưa nhận hàng
+    const purchaseOrder = await PurchaseOrder.findByPk(receiptData.purchaseOrderId);
+    if (!purchaseOrder) {
+      return errorResponse(res, "Không tìm thấy đơn đặt hàng", HTTP_STATUS.NOT_FOUND);
+    }
+    if (purchaseOrder.status !== "APPROVED") {
+      return errorResponse(
+        res,
+        "Chỉ có thể tạo phiếu nhập từ đơn đặt hàng ở trạng thái 'Đã duyệt'",
+        HTTP_STATUS.BAD_REQUEST
+      );
     }
   }
   if (receiptData.productionOrderId) {
@@ -682,6 +708,65 @@ const update = asyncHandler(async (req, res) => {
 
   // Chuẩn bị dữ liệu update
   const updateData = { ...req.body };
+
+  // Chặn cập nhật trạng thái lùi (gây sai lệch tồn kho)
+  // Luồng hợp lệ: PENDING -> CONFIRMED -> COMPLETED (và có thể CANCELLED từ PENDING/CONFIRMED nếu muốn)
+  if (updateData.status && updateData.status !== oldReceipt.status) {
+    const orderMap = {
+      [GOODS_RECEIPT_STATUS.PENDING]: 1,
+      [GOODS_RECEIPT_STATUS.CONFIRMED]: 2,
+      [GOODS_RECEIPT_STATUS.COMPLETED]: 3,
+      [GOODS_RECEIPT_STATUS.CANCELLED]: 99, // terminal
+    };
+
+    const oldRank = orderMap[oldReceipt.status];
+    const newRank = orderMap[updateData.status];
+
+    // Không cho phép set status "lạ"
+    if (!newRank) {
+      return errorResponse(res, "Trạng thái phiếu nhập không hợp lệ", HTTP_STATUS.BAD_REQUEST);
+    }
+
+    // Không cho phép từ COMPLETED chuyển sang trạng thái khác
+    if (oldReceipt.status === GOODS_RECEIPT_STATUS.COMPLETED) {
+      return errorResponse(
+        res,
+        "Không cho phép thay đổi trạng thái của phiếu nhập đã hoàn thành",
+        HTTP_STATUS.BAD_REQUEST
+      );
+    }
+
+    // Không cho phép lùi trạng thái (ví dụ CONFIRMED -> PENDING)
+    if (oldRank && newRank < oldRank) {
+      return errorResponse(
+        res,
+        "Không cho phép cập nhật trạng thái lùi vì sẽ gây sai lệch tồn kho",
+        HTTP_STATUS.BAD_REQUEST
+      );
+    }
+  }
+
+  // Ràng buộc: 1 đơn đặt hàng chỉ được dùng trong 1 phiếu nhập
+  if (updateData.purchaseOrderId) {
+    const poId = parseInt(updateData.purchaseOrderId);
+    if (isNaN(poId)) {
+      return errorResponse(res, "purchaseOrderId không hợp lệ", HTTP_STATUS.BAD_REQUEST);
+    }
+
+    const existingByOrder = await GoodsReceipt.findOne({
+      where: {
+        purchaseOrderId: poId,
+        id: { [Op.ne]: oldReceipt.id },
+      },
+    });
+    if (existingByOrder) {
+      return errorResponse(
+        res,
+        "Đơn đặt hàng này đã được sử dụng trong một phiếu nhập khác",
+        HTTP_STATUS.BAD_REQUEST
+      );
+    }
+  }
 
   // Đảm bảo items có amount được tính
   if (updateData.items && updateData.items.length > 0) {
@@ -1153,6 +1238,42 @@ const complete = asyncHandler(async (req, res) => {
     status: GOODS_RECEIPT_STATUS.COMPLETED,
     keeperId: req.user.id,
   });
+
+  // Nếu phiếu nhập gắn với lệnh sản xuất -> tự động chuyển lệnh sang Hoàn thành
+  if (receipt.productionOrderId) {
+    try {
+      const productionOrder = await ProductionOrder.findByPk(receipt.productionOrderId);
+      if (productionOrder && productionOrder.status !== "COMPLETED") {
+        await productionOrder.update({ status: "COMPLETED" });
+        console.log(
+          `Đã tự động chuyển trạng thái lệnh sản xuất ${productionOrder.code} sang "Hoàn thành"`
+        );
+      }
+    } catch (error) {
+      console.error("Lỗi khi cập nhật trạng thái lệnh sản xuất:", error);
+      // Không chặn quá trình hoàn thành phiếu nhập nếu cập nhật lệnh sản xuất thất bại
+    }
+  }
+
+  // Nếu phiếu nhập được tạo từ đơn đặt hàng, tự động chuyển trạng thái đơn đặt hàng sang "Đã nhận hàng"
+  if (receipt.purchaseOrderId) {
+    try {
+      const purchaseOrder = await PurchaseOrder.findByPk(receipt.purchaseOrderId);
+      if (purchaseOrder) {
+        // Chỉ cập nhật nếu đơn đặt hàng đã được duyệt (APPROVED)
+        // Tránh cập nhật nếu đã là RECEIVED hoặc các trạng thái khác không hợp lệ
+        if (purchaseOrder.status === "APPROVED") {
+          await purchaseOrder.update({
+            status: "RECEIVED",
+          });
+          console.log(`Đã tự động chuyển trạng thái đơn đặt hàng ${purchaseOrder.code} sang "Đã nhận hàng"`);
+        }
+      }
+    } catch (error) {
+      // Log lỗi nhưng không làm gián đoạn quá trình hoàn thành phiếu nhập
+      console.error("Lỗi khi cập nhật trạng thái đơn đặt hàng:", error);
+    }
+  }
 
   const populated = await GoodsReceipt.findByPk(receipt.id, {
     include: [
