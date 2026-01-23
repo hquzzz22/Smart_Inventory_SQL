@@ -238,9 +238,6 @@ export default function PurchaseOrders() {
   const validateForm = () => {
     const newErrors = {};
 
-    if (!formData.code.trim()) {
-      newErrors.code = "Số đơn đặt hàng là bắt buộc";
-    }
 
     if (!formData.warehouse) {
       newErrors.warehouse = "Kho nhập là bắt buộc";
@@ -284,7 +281,7 @@ export default function PurchaseOrders() {
 
     try {
       const payload = {
-        code: formData.code.trim().toUpperCase(),
+        code: formData.code.trim() ? formData.code.trim().toUpperCase() : "",
         orderType: formData.orderType,
         warehouse: formData.warehouse,
         orderDate: formData.orderDate,
@@ -528,9 +525,8 @@ export default function PurchaseOrders() {
                   setFormData({ ...formData, code: e.target.value.toUpperCase() })
                 }
                 error={errors.code}
-                required
                 disabled={!!editingOrder}
-                placeholder="VD: DDH001"
+                placeholder="Để trống để tự động tạo"
               />
 
               <Select

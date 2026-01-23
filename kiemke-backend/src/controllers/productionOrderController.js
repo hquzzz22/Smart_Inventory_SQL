@@ -6,6 +6,7 @@ const {
   Product,
   GoodsIssue,
 } = require("../models");
+const { generateProductionOrderCode } = require("../utils/generateCode");
 const { Op } = require("sequelize");
 const {
   successResponse,
@@ -192,6 +193,12 @@ const create = asyncHandler(async (req, res) => {
     approvedById: req.user.id,
     approvedDate: new Date(),
   };
+
+  // Tự động tạo code nếu không có hoặc rỗng
+  if (!orderData.code || (typeof orderData.code === "string" && orderData.code.trim() === "")) {
+    delete orderData.code;
+    orderData.code = await generateProductionOrderCode(ProductionOrder);
+  }
 
   // Map workshop/workshopId từ payload
   if (orderData.workshop !== undefined) {

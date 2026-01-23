@@ -1,4 +1,16 @@
 import { useState, useEffect, useMemo } from "react";
+
+const useDebouncedValue = (value, delayMs = 400) => {
+  const [debounced, setDebounced] = useState(value);
+
+  useEffect(() => {
+    const t = setTimeout(() => setDebounced(value), delayMs);
+    return () => clearTimeout(t);
+  }, [value, delayMs]);
+
+  return debounced;
+};
+
 import api from "../services/api";
 import { useAuth } from "../contexts/AuthContext";
 import { getFilteredWarehouses } from "../utils/warehouseFilter";
@@ -7,7 +19,8 @@ import Button from "../components/Button";
 import Modal from "../components/Modal";
 import Input from "../components/Input";
 import Select from "../components/Select";
-import { Plus, Edit, Trash2, Check, X, Eye, Printer } from "lucide-react";
+import Pagination from "../components/Pagination";
+import { Plus, Edit, Trash2, Check, X, Eye, Printer, Search } from "lucide-react";
 import PrintReceipt from "../components/PrintReceipt";
 
 export default function GoodsReceipts() {
@@ -49,7 +62,21 @@ export default function GoodsReceipts() {
     price: "",
   });
   const [printingReceipt, setPrintingReceipt] = useState(null);
-  
+  const [filters, setFilters] = useState({
+    status: "",
+    warehouse: "",
+    sourceType: "",
+    fromDate: "",
+    toDate: "",
+  });
+  const [searchTerm, setSearchTerm] = useState("");
+  const debouncedSearchTerm = useDebouncedValue(searchTerm, 600);
+
+  const [currentPage, setCurrentPage] = useState(1);
+  const [limit] = useState(10);
+  const [total, setTotal] = useState(0);
+  const [totalPages, setTotalPages] = useState(0);
+
   // Normalize items to always return an array
   const normalizeItems = (items) => {
     if (Array.isArray(items)) return items;
@@ -76,14 +103,25 @@ export default function GoodsReceipts() {
     }
   };
 
+  const searchKey = searchTerm === "" ? "" : String(debouncedSearchTerm || "").trim();
+
   useEffect(() => {
     fetchData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [currentPage, filters.status, filters.warehouse, filters.sourceType, filters.fromDate, filters.toDate, searchKey]);
 
   const fetchData = async () => {
     try {
       setLoading(true);
+      const receiptsParams = { page: currentPage, limit };
+      const searchKey = String(debouncedSearchTerm || "").trim();
+      if (searchKey !== "") receiptsParams.search = searchKey;
+      if (filters.status) receiptsParams.status = filters.status;
+      if (filters.warehouse) receiptsParams.warehouse = filters.warehouse;
+      if (filters.sourceType) receiptsParams.sourceType = filters.sourceType;
+      if (filters.fromDate) receiptsParams.fromDate = filters.fromDate;
+      if (filters.toDate) receiptsParams.toDate = filters.toDate;
+
       const [
         receiptsRes,
         warehousesRes,
@@ -93,7 +131,7 @@ export default function GoodsReceipts() {
         ordersRes,
         productionOrdersRes,
       ] = await Promise.all([
-        api.get("/goods-receipts"),
+        api.get("/goods-receipts", { params: receiptsParams }),
         api.get("/warehouses"),
         api.get("/suppliers"),
         api.get("/workshops"),
@@ -103,46 +141,10 @@ export default function GoodsReceipts() {
       ]);
 
       const receiptsData = receiptsRes.data?.data;
-      let allReceipts = Array.isArray(receiptsData)
-        ? receiptsData
-        : receiptsData?.receipts || [];
-      
-      // Filter receipts theo quyền: chỉ hiển thị phiếu của kho mà user quản lý
-      if (user?.role === "MANAGER" || user?.role === "WAREHOUSE_KEEPER") {
-        if (user.warehouse) {
-          const userWarehouseId = 
-            typeof user.warehouse === "string" 
-              ? user.warehouse 
-              : (user.warehouse._id ?? user.warehouse.id ?? user.warehouse);
-          
-          // Chuẩn hóa userWarehouseId thành string để so sánh
-          const normalizedUserWarehouseId = String(userWarehouseId);
-          
-          allReceipts = allReceipts.filter((receipt) => {
-            // Lấy warehouseId từ receipt (có thể là object hoặc ID trực tiếp)
-            let receiptWarehouseId = receipt.warehouseId;
-            
-            // Nếu không có warehouseId, thử lấy từ warehouse object
-            if (!receiptWarehouseId && receipt.warehouse) {
-              receiptWarehouseId = 
-                typeof receipt.warehouse === "string"
-                  ? receipt.warehouse
-                  : (receipt.warehouse._id ?? receipt.warehouse.id ?? receipt.warehouse);
-            }
-            
-            // Chuẩn hóa receiptWarehouseId thành string để so sánh
-            const normalizedReceiptWarehouseId = String(receiptWarehouseId);
-            
-            return normalizedReceiptWarehouseId === normalizedUserWarehouseId;
-          });
-        } else {
-          // Nếu user không có kho được gán, không hiển thị phiếu nào
-          allReceipts = [];
-        }
-      }
-      // ADMIN và DIRECTOR thấy tất cả
-      
-      setReceipts(allReceipts);
+      const pageReceipts = receiptsData?.receipts || receiptsData || [];
+      setReceipts(pageReceipts);
+      setTotal(receiptsData?.total || 0);
+      setTotalPages(receiptsData?.totalPages || 0);
 
       const warehousesData = warehousesRes.data?.data;
       const allWarehousesList = warehousesData?.warehouses || warehousesData || [];
@@ -761,6 +763,8 @@ export default function GoodsReceipts() {
     });
   }, [products, formData.warehouse]);
 
+  const pagedReceipts = useMemo(() => receipts, [receipts]);
+
   if (loading) {
     return (
       <div className="flex items-center justify-center h-64">
@@ -782,10 +786,136 @@ export default function GoodsReceipts() {
         </Button>
       </div>
 
+      {/* Filter */}
+      <div className="bg-white rounded-lg shadow p-4 mb-6">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">
+              Tìm kiếm mã phiếu
+            </label>
+            <div className="relative">
+              <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 w-4 h-4 pointer-events-none" />
+              <input
+                type="text"
+                name="search"
+                value={searchTerm}
+                onChange={(e) => {
+                  setSearchTerm(e.target.value);
+                  setCurrentPage(1);
+                }}
+                placeholder="Nhập mã phiếu..."
+                className="w-full pl-10 pr-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+              />
+            </div>
+          </div>
+
+          <div>
+            <Select
+              label="Lọc theo trạng thái"
+              name="status"
+              value={filters.status}
+              onChange={(e) => {
+                setFilters((prev) => ({ ...prev, status: e.target.value }));
+                setCurrentPage(1);
+              }}
+              options={[
+                { value: "", label: "Chọn..." },
+                { value: "PENDING", label: "Chờ xác nhận" },
+                { value: "CONFIRMED", label: "Đã xác nhận" },
+                { value: "COMPLETED", label: "Hoàn thành" },
+                { value: "CANCELLED", label: "Đã hủy" },
+              ]}
+            />
+          </div>
+
+          <div>
+            <Select
+              label="Lọc theo kho"
+              name="warehouse"
+              value={filters.warehouse}
+              onChange={(e) => {
+                setFilters((prev) => ({ ...prev, warehouse: e.target.value }));
+                setCurrentPage(1);
+              }}
+              options={[
+                { value: "", label: "Chọn..." },
+                ...warehouses.map((w) => ({
+                  value: String(w._id ?? w.id),
+                  label: w.name,
+                })),
+              ]}
+            />
+          </div>
+
+          <div>
+            <Select
+              label="Lọc theo nguồn"
+              name="sourceType"
+              value={filters.sourceType}
+              onChange={(e) => {
+                setFilters((prev) => ({ ...prev, sourceType: e.target.value }));
+                setCurrentPage(1);
+              }}
+              options={[
+                { value: "", label: "Chọn..." },
+                { value: "SUPPLIER", label: "Nhà cung cấp" },
+                { value: "WORKSHOP", label: "Phân xưởng" },
+              ]}
+            />
+          </div>
+
+          <div>
+            <Input
+              label="Từ ngày"
+              type="date"
+              name="fromDate"
+              value={filters.fromDate}
+              onChange={(e) => {
+                setFilters((prev) => ({ ...prev, fromDate: e.target.value }));
+                setCurrentPage(1);
+              }}
+            />
+          </div>
+
+          <div>
+            <Input
+              label="Đến ngày"
+              type="date"
+              name="toDate"
+              value={filters.toDate}
+              onChange={(e) => {
+                setFilters((prev) => ({ ...prev, toDate: e.target.value }));
+                setCurrentPage(1);
+              }}
+            />
+          </div>
+        </div>
+
+        <div className="flex justify-end mt-4">
+          <Button
+            variant="outline"
+            type="button"
+            onClick={() => {
+              setFilters({
+                status: "",
+                warehouse: "",
+                sourceType: "",
+                fromDate: "",
+                toDate: "",
+              });
+              setSearchTerm("");
+              setCurrentPage(1);
+            }}
+          >
+            Xóa lọc
+          </Button>
+        </div>
+      </div>
+
       <div className="bg-white rounded-lg shadow">
         <Table
           columns={columns}
-          data={receipts}
+          data={pagedReceipts}
           actions={(row) => (
             <div className="flex gap-2">
               <button
@@ -854,6 +984,13 @@ export default function GoodsReceipts() {
               ) : null}
             </div>
           )}
+        />
+        <Pagination
+          currentPage={currentPage}
+          totalPages={totalPages}
+          total={total}
+          limit={limit}
+          onPageChange={setCurrentPage}
         />
       </div>
 

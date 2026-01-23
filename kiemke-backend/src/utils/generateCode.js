@@ -48,6 +48,11 @@ const generatePurchaseOrderCode = async (PurchaseOrder) => {
   return await generateCode(PurchaseOrder, "DDH");
 };
 
+// Tạo mã lệnh sản xuất: LSX + YYMMDD + 00001
+const generateProductionOrderCode = async (ProductionOrder) => {
+  return await generateCode(ProductionOrder, "LSX");
+};
+
 // Tạo mã phiếu kiểm kê: PKK + YYMMDD + 00001
 const generateStockTakingCode = async (StockTaking) => {
   return await generateCode(StockTaking, "PKK");
@@ -148,6 +153,7 @@ module.exports = {
   generateGoodsReceiptCode,
   generateGoodsIssueCode,
   generatePurchaseOrderCode,
+  generateProductionOrderCode,
   generateStockTakingCode,
   generateReportCode,
   generateWarehouseCode,

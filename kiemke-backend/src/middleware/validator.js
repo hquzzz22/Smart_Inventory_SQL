@@ -353,7 +353,7 @@ workshopValidation.create = [
 // PurchaseOrder validation
 const purchaseOrderValidation = createSimpleValidation();
 purchaseOrderValidation.create = [
-  body("code").notEmpty().withMessage("Vui lòng nhập số đơn đặt hàng"),
+  body("code").optional({ values: "falsy" }),
   body("orderType")
     .isIn(["SUPPLIER", "AGENT"])
     .withMessage("Loại đơn hàng không hợp lệ"),
@@ -400,7 +400,7 @@ purchaseOrderValidation.create = [
 // ProductionOrder validation
 const productionOrderValidation = createSimpleValidation();
 productionOrderValidation.create = [
-  body("code").notEmpty().withMessage("Vui lòng nhập số lệnh sản xuất"),
+  body("code").optional({ values: "falsy" }),
   body("warehouse").optional().isInt().withMessage("ID kho không hợp lệ"), // Không bắt buộc
   body("workshop")
     .isInt()

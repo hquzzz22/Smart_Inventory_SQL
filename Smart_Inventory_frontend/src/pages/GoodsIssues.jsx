@@ -1,4 +1,16 @@
 import { useState, useEffect, useMemo } from "react";
+
+const useDebouncedValue = (value, delayMs = 400) => {
+  const [debounced, setDebounced] = useState(value);
+
+  useEffect(() => {
+    const t = setTimeout(() => setDebounced(value), delayMs);
+    return () => clearTimeout(t);
+  }, [value, delayMs]);
+
+  return debounced;
+};
+
 import api from "../services/api";
 import { useAuth } from "../contexts/AuthContext";
 import { getFilteredWarehouses } from "../utils/warehouseFilter";
@@ -7,7 +19,8 @@ import Button from "../components/Button";
 import Modal from "../components/Modal";
 import Input from "../components/Input";
 import Select from "../components/Select";
-import { Plus, Edit, Trash2, Check, X, Eye, RefreshCw, Printer } from "lucide-react";
+import Pagination from "../components/Pagination";
+import { Plus, Edit, Trash2, Check, X, Eye, RefreshCw, Printer, Search } from "lucide-react";
 import PrintIssue from "../components/PrintIssue";
 
 export default function GoodsIssues() {
@@ -45,6 +58,20 @@ export default function GoodsIssues() {
     price: "",
   });
   const [printingIssue, setPrintingIssue] = useState(null);
+  const [filters, setFilters] = useState({
+    status: "",
+    warehouse: "",
+    issueType: "",
+    fromDate: "",
+    toDate: "",
+  });
+  const [searchTerm, setSearchTerm] = useState("");
+  const debouncedSearchTerm = useDebouncedValue(searchTerm, 600);
+
+  const [currentPage, setCurrentPage] = useState(1);
+  const [limit] = useState(10);
+  const [total, setTotal] = useState(0);
+  const [totalPages, setTotalPages] = useState(0);
 
   const normalizeItems = (items) => {
     if (Array.isArray(items)) return items;
@@ -72,13 +99,23 @@ export default function GoodsIssues() {
     }
   };
 
+  const searchKey = searchTerm === "" ? "" : String(debouncedSearchTerm || "").trim();
+
   useEffect(() => {
     fetchData();
-  }, []);
+  }, [currentPage, filters.status, filters.warehouse, filters.issueType, filters.fromDate, filters.toDate, searchKey]);
 
   const fetchData = async () => {
     try {
       setLoading(true);
+      const issuesParams = { page: currentPage, limit };
+      if (searchKey !== "") issuesParams.search = searchKey;
+      if (filters.status) issuesParams.status = filters.status;
+      if (filters.warehouse) issuesParams.warehouse = filters.warehouse;
+      if (filters.issueType) issuesParams.issueType = filters.issueType;
+      if (filters.fromDate) issuesParams.fromDate = filters.fromDate;
+      if (filters.toDate) issuesParams.toDate = filters.toDate;
+
       const [
         issuesRes,
         warehousesRes,
@@ -86,7 +123,7 @@ export default function GoodsIssues() {
         productsRes,
         productionOrdersRes,
       ] = await Promise.all([
-        api.get(`/goods-issues?t=${new Date().getTime()}`), // Thêm timestamp để tránh cache
+        api.get(`/goods-issues`, { params: issuesParams }),
         api.get("/warehouses"),
         api.get("/agents"),
         api.get("/products", { params: { limit: 1000 } }), // Lấy tất cả sản phẩm
@@ -94,30 +131,10 @@ export default function GoodsIssues() {
       ]);
 
       const issuesData = issuesRes.data?.data;
-      let allIssues = Array.isArray(issuesData) ? issuesData : issuesData?.issues || [];
-      
-      // Filter issues theo quyền: chỉ hiển thị phiếu của kho mà user quản lý
-      if (user?.role === "MANAGER" || user?.role === "WAREHOUSE_KEEPER") {
-        if (user.warehouse) {
-          const userWarehouseId = 
-            typeof user.warehouse === "string" 
-              ? user.warehouse 
-              : user.warehouse._id || user.warehouse;
-          allIssues = allIssues.filter((issue) => {
-            const issueWarehouseId = 
-              typeof issue.warehouse === "string"
-                ? issue.warehouse
-                : issue.warehouse?._id || issue.warehouse;
-            return issueWarehouseId === userWarehouseId;
-          });
-        } else {
-          // Nếu user không có kho được gán, không hiển thị phiếu nào
-          allIssues = [];
-        }
-      }
-      // ADMIN và DIRECTOR thấy tất cả
-      
-      setIssues(allIssues);
+      const pageIssues = issuesData?.issues || issuesData || [];
+      setIssues(pageIssues);
+      setTotal(issuesData?.total || 0);
+      setTotalPages(issuesData?.totalPages || 0);
 
       const warehousesData = warehousesRes.data?.data;
       const allWarehousesList = warehousesData?.warehouses || warehousesData || [];
@@ -561,27 +578,7 @@ export default function GoodsIssues() {
     return false;
   };
 
-  // Filter phiếu xuất theo quyền
-  const filteredIssues = issues.filter((issue) => {
-    // SALES chỉ thấy phiếu loại SALE (bán hàng)
-    if (user?.role === "SALES") {
-      return issue.issueType === "SALE";
-    }
-    // MANAGER và WAREHOUSE_KEEPER chỉ thấy phiếu của kho mình quản lý
-    if (user?.role === "MANAGER" || user?.role === "WAREHOUSE_KEEPER") {
-      const userWarehouseId = 
-        typeof user.warehouse === "string" 
-          ? user.warehouse 
-          : user.warehouse?._id || user.warehouse;
-      const issueWarehouseId = 
-        typeof issue.warehouse === "string"
-          ? issue.warehouse
-          : issue.warehouse?._id || issue.warehouse;
-      return issueWarehouseId === userWarehouseId;
-    }
-    // ADMIN và DIRECTOR thấy tất cả
-    return true;
-  });
+  const pagedIssues = useMemo(() => issues, [issues]);
 
   const getStatusBadge = (status) => {
     const statusMap = {
@@ -689,10 +686,138 @@ export default function GoodsIssues() {
         </div>
       </div>
 
+      {/* Filter */}
+      <div className="bg-white rounded-lg shadow p-4 mb-6">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">
+              Tìm kiếm mã phiếu
+            </label>
+            <div className="relative">
+              <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 w-4 h-4 pointer-events-none" />
+              <input
+                type="text"
+                name="search"
+                value={searchTerm}
+                onChange={(e) => {
+                  setSearchTerm(e.target.value);
+                  setCurrentPage(1);
+                }}
+                placeholder="Nhập mã phiếu..."
+                className="w-full pl-10 pr-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+              />
+            </div>
+          </div>
+
+          <div>
+            <Select
+              label="Lọc theo trạng thái"
+              name="status"
+              value={filters.status}
+              onChange={(e) => {
+                setFilters((prev) => ({ ...prev, status: e.target.value }));
+                setCurrentPage(1);
+              }}
+              options={[
+                { value: "", label: "Chọn..." },
+                { value: "DRAFT", label: "Nháp" },
+                { value: "PENDING", label: "Chờ duyệt" },
+                { value: "APPROVED", label: "Đã duyệt" },
+                { value: "IN_PROGRESS", label: "Đang xuất" },
+                { value: "COMPLETED", label: "Hoàn thành" },
+                { value: "CANCELLED", label: "Đã hủy" },
+              ]}
+            />
+          </div>
+
+          <div>
+            <Select
+              label="Lọc theo kho"
+              name="warehouse"
+              value={filters.warehouse}
+              onChange={(e) => {
+                setFilters((prev) => ({ ...prev, warehouse: e.target.value }));
+                setCurrentPage(1);
+              }}
+              options={[
+                { value: "", label: "Chọn..." },
+                ...warehouses.map((w) => ({
+                  value: String(w.id ?? w._id),
+                  label: w.name,
+                })),
+              ]}
+            />
+          </div>
+
+          <div>
+            <Select
+              label="Lọc theo loại xuất"
+              name="issueType"
+              value={filters.issueType}
+              onChange={(e) => {
+                setFilters((prev) => ({ ...prev, issueType: e.target.value }));
+                setCurrentPage(1);
+              }}
+              options={[
+                { value: "", label: "Chọn..." },
+                { value: "SALE", label: "Bán hàng" },
+                { value: "PRODUCTION", label: "Sản xuất" },
+              ]}
+            />
+          </div>
+
+          <div>
+            <Input
+              label="Từ ngày"
+              type="date"
+              name="fromDate"
+              value={filters.fromDate}
+              onChange={(e) => {
+                setFilters((prev) => ({ ...prev, fromDate: e.target.value }));
+                setCurrentPage(1);
+              }}
+            />
+          </div>
+
+          <div>
+            <Input
+              label="Đến ngày"
+              type="date"
+              name="toDate"
+              value={filters.toDate}
+              onChange={(e) => {
+                setFilters((prev) => ({ ...prev, toDate: e.target.value }));
+                setCurrentPage(1);
+              }}
+            />
+          </div>
+        </div>
+
+        <div className="flex justify-end mt-4">
+          <Button
+            variant="outline"
+            type="button"
+            onClick={() => {
+              setFilters({
+                status: "",
+                warehouse: "",
+                issueType: "",
+                fromDate: "",
+                toDate: "",
+              });
+              setSearchTerm("");
+              setCurrentPage(1);
+            }}
+          >
+            Xóa lọc
+          </Button>
+        </div>
+      </div>
+
       <div className="bg-white rounded-lg shadow">
         <Table
           columns={columns}
-          data={filteredIssues}
+          data={pagedIssues}
           actions={(row) => (
             <div className="flex gap-2">
               <button
@@ -761,6 +886,13 @@ export default function GoodsIssues() {
               ) : null}
             </div>
           )}
+        />
+        <Pagination
+          currentPage={currentPage}
+          totalPages={totalPages}
+          total={total}
+          limit={limit}
+          onPageChange={setCurrentPage}
         />
       </div>
 

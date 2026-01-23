@@ -60,7 +60,9 @@ export default function ProductionOrders() {
 
       const ordersData = ordersRes.data?.data;
       setOrders(
-        Array.isArray(ordersData) ? ordersData : ordersData?.orders || []
+        Array.isArray(ordersData)
+          ? ordersData
+          : ordersData?.orders || ordersData?.data || []
       );
 
       const warehousesData = warehousesRes.data?.data;
@@ -232,9 +234,6 @@ export default function ProductionOrders() {
   const validateForm = () => {
     const newErrors = {};
 
-    if (!formData.code.trim()) {
-      newErrors.code = "Số lệnh sản xuất là bắt buộc";
-    }
 
     // Không yêu cầu kho xuất nguyên liệu vì có thể xuất từ nhiều kho
     // if (!formData.warehouse) {
@@ -280,7 +279,7 @@ export default function ProductionOrders() {
 
     try {
       const payload = {
-        code: formData.code.trim().toUpperCase(),
+        code: formData.code.trim() ? formData.code.trim().toUpperCase() : "",
         // Không gửi warehouse vì có thể xuất từ nhiều kho
         // warehouse: formData.warehouse,
         workshop: formData.workshop,
@@ -756,9 +755,8 @@ export default function ProductionOrders() {
                   })
                 }
                 error={errors.code}
-                required
                 disabled={!!editingOrder}
-                placeholder="VD: LSX001"
+                placeholder={editingOrder ? "" : "Để trống để tự động tạo"}
               />
 
               {/* Không chọn kho xuất nguyên liệu vì có thể xuất từ nhiều kho */}

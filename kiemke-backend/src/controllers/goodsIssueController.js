@@ -122,16 +122,75 @@ const normalizeIssueItemsProducts = async (issue) => {
 };
 
 const getAll = asyncHandler(async (req, res) => {
-  const { page = 1, limit = 10, search, status, warehouse } = req.query;
+  const {
+    page = 1,
+    limit = 10,
+    search,
+    status,
+    warehouse,
+    issueType,
+    fromDate,
+    toDate,
+  } = req.query;
   const where = {};
-  
-  if (search) {
-    where.code = { [Op.like]: `%${search}%` };
-  }
+
   if (status) where.status = status;
   if (warehouse) where.warehouseId = warehouse;
+  if (issueType) where.issueType = issueType;
+
+  // Filter theo khoảng ngày xuất
+  if (fromDate || toDate) {
+    where.issueDate = {};
+    if (fromDate) where.issueDate[Op.gte] = new Date(fromDate);
+    if (toDate) where.issueDate[Op.lte] = new Date(toDate);
+  }
+
+  // Filter theo quyền:
+  // - SALES chỉ thấy phiếu loại SALE
+  // - MANAGER và WAREHOUSE_KEEPER chỉ thấy phiếu của kho mình quản lý
+  if (req.user.role === USER_ROLES.SALES) {
+    where.issueType = "SALE";
+  }
+
+  if (
+    req.user.role === USER_ROLES.MANAGER ||
+    req.user.role === USER_ROLES.WAREHOUSE_KEEPER
+  ) {
+    const userWarehouseId =
+      req.user.warehouseId ||
+      (req.user.warehouse?.id ?? req.user.warehouse?._id ?? req.user.warehouse);
+
+    if (userWarehouseId) {
+      where.warehouseId = parseInt(userWarehouseId);
+    } else {
+      return successResponse(res, {
+        issues: [],
+        totalPages: 0,
+        currentPage: parseInt(page),
+        total: 0,
+      });
+    }
+  }
 
   const offset = (page - 1) * limit;
+
+  // Search (LIKE) trên các field chính + field từ include (Sequelize: $alias.field$)
+  if (search && String(search).trim() !== "") {
+    const q = String(search).trim();
+    where[Op.or] = [
+      { code: { [Op.like]: `%${q}%` } },
+      { receiver: { [Op.like]: `%${q}%` } },
+      { receiverPhone: { [Op.like]: `%${q}%` } },
+      { contractNumber: { [Op.like]: `%${q}%` } },
+      { salesOrder: { [Op.like]: `%${q}%` } },
+      { "$warehouse.name$": { [Op.like]: `%${q}%` } },
+      { "$warehouse.code$": { [Op.like]: `%${q}%` } },
+      { "$agent.name$": { [Op.like]: `%${q}%` } },
+      { "$agent.code$": { [Op.like]: `%${q}%` } },
+      { "$productionOrder.code$": { [Op.like]: `%${q}%` } },
+    ];
+  }
+
   const { count, rows: issues } = await GoodsIssue.findAndCountAll({
     where,
     include: [
@@ -170,6 +229,8 @@ const getAll = asyncHandler(async (req, res) => {
         required: false,
       },
     ],
+    distinct: true,
+    subQuery: false,
     limit: parseInt(limit),
     offset: parseInt(offset),
     order: [["createdAt", "DESC"]],

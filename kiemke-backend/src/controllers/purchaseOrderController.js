@@ -7,6 +7,7 @@ const {
   Product,
 } = require("../models");
 const { Op } = require("sequelize");
+const { generatePurchaseOrderCode } = require("../utils/generateCode");
 const {
   successResponse,
   errorResponse,
@@ -163,6 +164,12 @@ const create = asyncHandler(async (req, res) => {
     createdById: req.user.id,
     status: req.body.status || "PENDING",
   };
+
+  // Tự động tạo code nếu không có hoặc rỗng
+  if (!orderData.code || (typeof orderData.code === "string" && orderData.code.trim() === "")) {
+    delete orderData.code;
+    orderData.code = await generatePurchaseOrderCode(PurchaseOrder);
+  }
 
   // Map các field từ frontend sang backend
   if (req.body.supplier && !orderData.supplierId) {

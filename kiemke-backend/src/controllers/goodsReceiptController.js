@@ -70,14 +70,28 @@ const populateItemsProduct = async (items) => {
 };
 
 const getAll = asyncHandler(async (req, res) => {
-  const { page = 1, limit = 10, search, status, warehouse } = req.query;
+  const {
+    page = 1,
+    limit = 10,
+    search,
+    status,
+    warehouse,
+    sourceType,
+    fromDate,
+    toDate,
+  } = req.query;
   const where = {};
-  
-  if (search) {
-    where.code = { [Op.like]: `%${search}%` };
-  }
+
   if (status) where.status = status;
   if (warehouse) where.warehouseId = warehouse;
+  if (sourceType) where.sourceType = sourceType;
+
+  // Filter theo khoảng ngày nhập
+  if (fromDate || toDate) {
+    where.receiptDate = {};
+    if (fromDate) where.receiptDate[Op.gte] = new Date(fromDate);
+    if (toDate) where.receiptDate[Op.lte] = new Date(toDate);
+  }
 
   // Filter theo quyền: MANAGER và WAREHOUSE_KEEPER chỉ thấy phiếu của kho mình quản lý
   if (req.user.role === USER_ROLES.MANAGER || req.user.role === USER_ROLES.WAREHOUSE_KEEPER) {
@@ -100,6 +114,26 @@ const getAll = asyncHandler(async (req, res) => {
   // ADMIN và DIRECTOR thấy tất cả (không filter)
 
   const offset = (page - 1) * limit;
+
+  // Search (LIKE) trên các field chính + field từ include (Sequelize: $alias.field$)
+  if (search && String(search).trim() !== "") {
+    const q = String(search).trim();
+    where[Op.or] = [
+      { code: { [Op.like]: `%${q}%` } },
+      { deliveryPerson: { [Op.like]: `%${q}%` } },
+      { deliveryUnit: { [Op.like]: `%${q}%` } },
+      { contractNumber: { [Op.like]: `%${q}%` } },
+      { "$warehouse.name$": { [Op.like]: `%${q}%` } },
+      { "$warehouse.code$": { [Op.like]: `%${q}%` } },
+      { "$supplier.name$": { [Op.like]: `%${q}%` } },
+      { "$supplier.code$": { [Op.like]: `%${q}%` } },
+      { "$workshop.name$": { [Op.like]: `%${q}%` } },
+      { "$workshop.code$": { [Op.like]: `%${q}%` } },
+      { "$purchaseOrder.code$": { [Op.like]: `%${q}%` } },
+      { "$productionOrder.code$": { [Op.like]: `%${q}%` } },
+    ];
+  }
+
   const { count, rows: receipts } = await GoodsReceipt.findAndCountAll({
     where,
     include: [
@@ -150,6 +184,8 @@ const getAll = asyncHandler(async (req, res) => {
         required: false,
       },
     ],
+    distinct: true,
+    subQuery: false,
     limit: parseInt(limit),
     offset: parseInt(offset),
     order: [["createdAt", "DESC"]],
